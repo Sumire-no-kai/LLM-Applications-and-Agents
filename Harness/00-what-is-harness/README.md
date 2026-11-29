@@ -29,13 +29,13 @@
 
 > **挑战：在自己的 harness 上挑一个或几个具体问题做优化，用同一组任务、同一个模型对比，尽量追平甚至超过现有的开源 harness。比的不只是正常情况下的表现，还有遇到故障时的稳健性。**
 
-Wippen 有自己的仓库：[Sumire-no-kai/Wippen](https://github.com/Sumire-no-kai/Wippen)。范围、功能清单、设计原则、路线与里程碑、完成标准、挑战的比法，以及项目的决策记录，都在它的 [docs/plan.md](https://github.com/Sumire-no-kai/Wippen/blob/main/docs/plan.md) 里。这里的笔记只放学习过程：每篇的理论、实验和对照；学完一块，就到 Wippen 里加上对应的功能，并在那边打一个标签（例如 `harness-note-02`），笔记引用那个版本。
+Wippen 有自己的仓库：[Sumire-no-kai/Wippen](https://github.com/Sumire-no-kai/Wippen)。范围、功能清单、设计原则、路线与里程碑、完成标准、挑战的比法，以及项目的决策记录，都在它的 [docs/plan.md](https://github.com/Sumire-no-kai/Wippen/blob/master/docs/plan.md) 里。这里的笔记只放学习过程：每篇的理论、实验和对照；学完一块，就到 Wippen 里加上对应的功能，并在那边打一个标签（例如 `harness-note-02`），笔记引用那个版本。
 
 名字的来历：wippen 是钢琴击弦机里的联动杠杆，把琴键的动作传给弦槌。harness 也是这样一个中间环节：模型提出想调用什么工具，harness 把它变成受控的执行。读作 WIP-en。
 
 ### 这组笔记的决策记录
 
-项目本身的决策记录在 Wippen 的 [docs/plan.md](https://github.com/Sumire-no-kai/Wippen/blob/main/docs/plan.md#决策记录)，这里只记和学习方式有关的决定。
+项目本身的决策记录在 Wippen 的 [docs/plan.md](https://github.com/Sumire-no-kai/Wippen/blob/master/docs/plan.md#决策记录)，这里只记和学习方式有关的决定。
 
 | 日期 | 决定 | 原因 |
 |---|---|---|
