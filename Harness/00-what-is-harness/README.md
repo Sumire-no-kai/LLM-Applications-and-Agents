@@ -25,7 +25,7 @@
 
 ## 项目目标
 
-> **最终目标：用 Python 做一个自己的 coding agent harness。** 每学完路线图里的一个组件，就把它加进这个 harness；设计上参考 Codex、Claude Code、OpenCode、DeepSeek Harness 等现有产品的长处，并在笔记里写清楚自己的取舍。
+> **最终目标：用 Python 做一个自己的 coding agent harness，名字叫 Wippen，终端命令也是 `wippen`。** 每学完路线图里的一个组件，就把它加进这个 harness；设计上参考 Codex、Claude Code、OpenCode、DeepSeek Harness 等现有产品的长处，并在笔记里写清楚自己的取舍。
 
 > **挑战：在自己的 harness 上挑一个或几个具体问题做优化，用同一组任务、同一个模型对比，尽量追平甚至超过现有的开源 harness。比的不只是正常情况下的表现，还有遇到故障时的稳健性。**
 
@@ -37,7 +37,8 @@
   - 学习阶段用便宜的模型：Anthropic 用 `claude-haiku-5-5`；OpenAI 倾向便宜档的 terra 系列，具体型号接入时用 OpenAI 的模型列表接口核实。
   - OpenAI 自家的模型具体接它的哪套 API，还在商量，要和计划中的 Tapedeck 支持的格式一起考虑。
 - 命令行界面，单用户，本地运行。这是学习项目，不追求做成产品。
-- 代码先放在本仓库根目录的 `coding-agent/` 里，和 `Harness/` 下每篇笔记自带的小实验分开：笔记里的实验专门观察某一个现象，`coding-agent/` 是一份持续生长的完整项目。每完成一篇，项目打一个 git 标签（例如 `harness-note-02`），笔记引用那个版本。名字以后再起，起了名字可以再拆成独立仓库。
+- 代码先放在本仓库根目录的 `wippen/` 里，和 `Harness/` 下每篇笔记自带的小实验分开：笔记里的实验专门观察某一个现象，`wippen/` 是一份持续生长的完整项目。每完成一篇，项目打一个 git 标签（例如 `harness-note-02`），笔记引用那个版本。以后可以再拆成独立仓库。
+- **名字的来历**：wippen 是钢琴击弦机里的联动杠杆，把琴键的动作传给弦槌。harness 也是这样一个中间环节：模型提出想调用什么工具，harness 把它变成受控的执行。读作 WIP-en。
 
 要加进去的能力，以及各自参考的重点：
 
@@ -117,12 +118,12 @@
 
 ### 路线与里程碑
 
-按阶段推进，每个阶段结束时写成笔记、给 `coding-agent` 打一个标签，再同步到 GitHub 和网站。这是计划，不写日期。
+按阶段推进，每个阶段结束时写成笔记、给 Wippen 打一个标签，再同步到 GitHub 和网站。这是计划，不写日期。
 
 | 阶段 | 做什么 | 里程碑 |
 |---|---|---|
 | 0 打基础（进行中） | 写完本篇；回到第 1 篇，自己修两个遗留问题，用自己的话回答路线图 1.2 的问题 | **M0**：本篇写完；第 1 篇的修复是我亲手写的 |
-| 1 建项目、上下文工程 | 建 `coding-agent/`，搬入 loop；事件日志；非交互模式；Anthropic 和 OpenAI 兼容两个适配层；token 计数、清理旧工具结果、compaction、prompt cache；每轮耗时拆成三项的实验 | **M1**：同一个编程任务，用一条命令分别在 Anthropic 和 OpenAI 兼容的模型上跑通，都留下完整的事件日志和耗时数据 |
+| 1 建项目、上下文工程 | 建 `wippen/`，搬入 loop；事件日志；非交互模式；Anthropic 和 OpenAI 兼容两个适配层；token 计数、清理旧工具结果、compaction、prompt cache；每轮耗时拆成三项的实验 | **M1**：同一个编程任务，用一条命令分别在 Anthropic 和 OpenAI 兼容的模型上跑通，都留下完整的事件日志和耗时数据 |
 | 2 工具与扩展机制 | 内置工具、待办清单；MCP 客户端、工具延迟加载；skills、只读 subagent、斜杠命令；截图与图片输入 | **M2**：能在我自己的仓库里真的改代码，开始日常试用。**第一次差距盘点** |
 | 3 安全 | hooks；权限规则和模式；沙箱、网络白名单、秘钥隔离；最小版污点追踪；审计日志 | **M3**：安全底线全部通过 |
 | 4 状态与可靠性 | 会话保存与恢复、分叉重跑；检查点和回滚；跨会话记忆；错误恢复，配合 Tapedeck 注入故障来测 | **M4**：中断后能恢复；被注入故障时不崩溃、不无限重试 |
@@ -142,14 +143,14 @@
 
 **挑战怎么比才公平**：同一组任务、同一个模型，只换 harness。哪些开源 harness 能接入同一个模型，要到时候逐个核实；能优化的方向比如每个任务的 token 成本、pass^k 的稳定性、长任务压缩上下文之后的成功率、危险操作的拦截率和误拦率。
 
-**稳健性维度（计划中）**：我另外计划了一个项目 Tapedeck，独立仓库，用 TypeScript 写，仓库还没建。它是一个夹在 agent 和模型 API 之间的本地代理，只改 base URL 就能接入，能注入故障、录制和回放请求、拆解 token 和耗时。两个项目分开写，不合并代码：我的 coding agent 是 Tapedeck 的被测对象，也是参赛者之一；Tapedeck 第 1 周直接拿[第 1 篇的 agent.py](../01-agent-loop/agent.py) 当测试对象。挑战因此多一个维度：在同一组任务、同一个模型（倾向 `claude-haiku-5-5`）下，比较各家 harness 遇到注入的故障时怎么表现，例如：
+**稳健性维度（计划中）**：我另外计划了一个项目 [Tapedeck](https://github.com/Sumire-no-kai/Tapedeck)，独立仓库，用 TypeScript 写，目前还没有代码。它是一个夹在 agent 和模型 API 之间的本地代理，只改 base URL 就能接入，能注入故障、录制和回放请求、拆解 token 和耗时。两个项目分开写，不合并代码：Wippen 是 Tapedeck 的被测对象，也是参赛者之一；Tapedeck 第 1 周直接拿[第 1 篇的 agent.py](../01-agent-loop/agent.py) 当测试对象。挑战因此多一个维度：在同一组任务、同一个模型（倾向 `claude-haiku-5-5`）下，比较各家 harness 遇到注入的故障时怎么表现，例如：
 
 - 会不会无限重试；
 - 会不会把被截断的输出写进文件；
 - tool call 的 JSON 坏了会不会崩溃；
 - 故障带来了多少额外的 token 和花费。
 
-为了能被这样测，coding agent 要保证三件事：模型的 base URL 可以通过环境变量或参数配置，让请求能经过代理；评测通过命令行运行 harness 本身，不 import 它的 Python 函数；transcript 是纯 JSON。transcript 是 harness 自己的会话记录，用来恢复会话；Tapedeck 录下的是网络层面的请求和响应，两者用途不同，格式分开。
+为了能被这样测，Wippen 要保证三件事：模型的 base URL 可以通过环境变量或参数配置，让请求能经过代理；评测通过命令行运行 harness 本身，不 import 它的 Python 函数；transcript 是纯 JSON。transcript 是 harness 自己的会话记录，用来恢复会话；Tapedeck 录下的是网络层面的请求和响应，两者用途不同，格式分开。
 
 **公平性规则**：
 
@@ -176,6 +177,7 @@
 | 2026-11-29 | 按接口协议适配模型：Anthropic Messages 加 OpenAI 兼容；DeepSeek、GLM、Kimi、Gemini 等平台选好、贴 key 就能用。OpenAI 侧学习用便宜档的 terra 系列，具体型号接入时核实；OpenAI 自家模型接哪套 API 还在商量 | 很多平台提供的都是 OpenAI 兼容的接口，按协议适配一次能覆盖很多家 |
 | 2026-11-29 | 加入「截图与图片输入」：斜杠命令直接调用系统截图，先做 macOS | 在现有的命令行 coding agent 里给截图很不方便，这是我自己用时最想解决的问题 |
 | 2026-11-29 | 在 M2 和 M5 各做一次整体的差距盘点，对照成熟的开源 harness 找缺的功能 | 每篇只对照一个主题，容易漏掉整体上缺的东西 |
+| 2026-11-29 | 项目命名为 Wippen，品牌和终端命令用同一个词；代码目录从 `coding-agent/` 改为 `wippen/` | 学 Pi、Goose、Amp 的做法：名字短、好记、有自己的来历，回放和评测放在一句介绍里讲。wippen 是钢琴击弦机的联动杠杆，把琴键的动作变成受控的击弦，和 harness 的角色一致；和 Tapedeck 放在一起，一个弹奏、一个录音。2026-11-29 查过 PyPI（含 -agent、-cli、-ai、-code 后缀）、npm、Homebrew 和 GitHub，都没有同名的开发者工具；商标没有查 |
 
 ## 问题
 

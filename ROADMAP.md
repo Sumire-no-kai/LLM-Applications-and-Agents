@@ -128,7 +128,7 @@
 
 Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent loop、上下文管理、工具与 MCP、skills、hooks、沙箱、权限、记忆、持久执行、评估与观测。
 
-学习目标：每学完一个组件，就把它加进自己的 coding agent harness，见 [Harness 第 0 篇的项目目标](Harness/00-what-is-harness/README.md#项目目标)。
+学习目标：每学完一个组件，就把它加进自己的 coding agent harness Wippen，见 [Harness 第 0 篇的项目目标](Harness/00-what-is-harness/README.md#项目目标)。
 
 ### M1　Harness 本体与 agent loop
 
