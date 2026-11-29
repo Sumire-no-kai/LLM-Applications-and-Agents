@@ -3,3 +3,4 @@
 __pycache__/
 *.transcript.json
 .env
+.idea/
