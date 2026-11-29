@@ -1,7 +1,7 @@
 """不用框架手写的最小 agent loop：两个工具、轮次与 token 上限、工具错误以 is_error 回传。
 
-用法：
-    python agent.py "统计 data.csv 有多少行" --workdir ./sandbox
+用法（在本文件所在目录，用仓库根目录的 .venv）：
+    python agent.py "scores.csv 里平均分是多少？" --workdir workspace
     python agent.py "..." --yes --transcript run.transcript.json
 """
 
@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import anthropic
+from dotenv import load_dotenv
 
 MODEL = "claude-haiku-5-5"  # 学习用，选最便宜的当前一代模型
 MAX_OUTPUT_CHARS = 10_000  # 工具结果截断长度，防止一次读入超大文件撑爆上下文
@@ -176,6 +177,8 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
 
 
 def main():
+    # 仓库根目录的 .env 在本文件往上两级；写明路径，从任何工作目录运行都能读到 ANTHROPIC_API_KEY
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("task")
     parser.add_argument("--workdir", type=Path, default=Path.cwd())

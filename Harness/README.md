@@ -4,6 +4,9 @@ Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent 
 
 学习路线见 [ROADMAP.md](../ROADMAP.md#harness) 的 Harness 部分。
 
+最终目标是做一个自己的 coding agent harness，每学完一个组件就加进去，详见[第 0 篇的项目目标](00-what-is-harness/README.md#项目目标)。
+
 ## 笔记
 
-- [手写一个 agent loop：最少需要哪些东西？](01-agent-loop.md)：不用框架写约 200 行的 loop，讲清停止条件、工具错误以 `is_error` 回传、多个工具调用怎么执行。
+- [Harness 导论：它是什么，我要做出什么](00-what-is-harness/README.md)：这组笔记怎么学、项目目标，以及从调用一次模型 API 讲到为什么需要循环、harness 由哪些部分组成。（写作中）
+- [手写一个 agent loop：最少需要哪些东西？](01-agent-loop/README.md)：不用框架写约 200 行的 loop，讲清停止条件、工具错误以 `is_error` 回传、多个工具调用怎么执行。

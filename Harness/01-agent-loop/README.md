@@ -1,18 +1,20 @@
 # 手写一个 agent loop：最少需要哪些东西？
 
-对应路线图：[Harness 1.2 Agent loop 与停止条件](../ROADMAP.md#12-agent-loop-与停止条件)，部分涉及 [9.3 错误恢复](../ROADMAP.md#93-错误恢复)。
+对应路线图：[Harness 1.2 Agent loop 与停止条件](../../ROADMAP.md#12-agent-loop-与停止条件)，部分涉及 [9.3 错误恢复](../../ROADMAP.md#93-错误恢复)。
 
-完整代码：[code/01-agent-loop/agent.py](code/01-agent-loop/agent.py)（Python，Anthropic Messages API，不用任何 agent 框架）。
+前置知识：[第 0 篇 Harness 是什么，由哪些部分组成](../00-what-is-harness/README.md) 讲了为什么需要循环。
 
-运行方法：key 放在仓库根目录的 `.env` 里（照 [.env.example](../.env.example) 复制一份，`.env` 不会被提交），运行时只把它加载进当前这条命令的环境：
+完整代码：[agent.py](agent.py)（Python，Anthropic Messages API，不用任何 agent 框架），示例数据在 [workspace/](workspace/)。
+
+运行方法：key 放在仓库根目录的 `.env` 里（照 [.env.example](../../.env.example) 复制一份，`.env` 不会被提交），`agent.py` 启动时会自己读取它。所有笔记共用仓库根目录的虚拟环境：
 
 ```bash
-cd Harness/code/01-agent-loop
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-(set -a && source ../../../.env && .venv/bin/python agent.py "scores.csv 里平均分是多少？" --workdir workspace --transcript run.transcript.json)
+cd Harness/01-agent-loop
+../../.venv/bin/python agent.py "scores.csv 里平均分是多少？" --workdir workspace --transcript run.transcript.json
 ```
 
-外面的括号让命令在子 shell 里执行，key 不会留在当前终端的环境变量里。
+在 PyCharm 里，把项目解释器设成仓库根目录的 `.venv` 即可直接运行。
 
 ## 问题
 
@@ -111,7 +113,7 @@ except ToolError as e:
 
 实验 3b 里，模型被 `read_file` 拒绝后**没有**去用 `run_python` 绕，而是说「这会绕过当前的限制，需要你明确同意」，停下来问人。但这只是一次运行里模型自己的选择，换个任务、换个模型、或者被注入了指令，就不一定了。harness 不能把安全寄托在模型「愿意守规矩」上。
 
-所以「在某个工具里加检查」不是真正的权限边界。权限要落在执行层：沙箱限制进程能读写什么，或者在调用前由确定性的规则拦截。这正是路线图第 5 阶段（[hooks](../ROADMAP.md#51-hooks)、[沙箱](../ROADMAP.md#61-概念与动机)、[权限](../ROADMAP.md#71-权限模式与审批)）要解决的问题。在那之前，`run_python` 默认每次都要人工确认，`--yes` 才跳过。
+所以「在某个工具里加检查」不是真正的权限边界。权限要落在执行层：沙箱限制进程能读写什么，或者在调用前由确定性的规则拦截。这正是路线图第 5 阶段（[hooks](../../ROADMAP.md#51-hooks)、[沙箱](../../ROADMAP.md#61-概念与动机)、[权限](../../ROADMAP.md#71-权限模式与审批)）要解决的问题。在那之前，`run_python` 默认每次都要人工确认，`--yes` 才跳过。
 
 ## 不调用模型的测试
 
@@ -122,7 +124,7 @@ except ToolError as e:
 
 ## 实验记录
 
-2026-10-16，模型 `claude-haiku-5-5`，effort `medium`，`--yes` 自动批准。示例数据在 [code/01-agent-loop/workspace/](code/01-agent-loop/workspace/)。**每个实验只跑了一次**，模型行为有随机性，下面是这一次看到的现象，不是规律。
+2026-10-16，模型 `claude-haiku-5-5`，effort `medium`，`--yes` 自动批准。示例数据在 [workspace/](workspace/)。**每个实验只跑了一次**，模型行为有随机性，下面是这一次看到的现象，不是规律。
 
 | # | 任务 | 轮数 | input / output token | 结果 |
 |---|---|---|---|---|
@@ -152,7 +154,7 @@ except ToolError as e:
 | 我写的 system prompt | 93 |
 | 工具相关（两个工具定义 + API 自动加的工具系统提示） | 551 |
 
-官方定价页写明，Haiku 5.5 只要带了工具，就会自动多出 286 token 的工具系统提示。所以两个工具定义本身约 265 token。**工具定义每轮都要重发**，这是路线图 [3.5 工具多了怎么选](../ROADMAP.md#35-工具多了怎么选) 里「工具定义本身就占上下文」的直观体现。
+官方定价页写明，Haiku 5.5 只要带了工具，就会自动多出 286 token 的工具系统提示。所以两个工具定义本身约 265 token。**工具定义每轮都要重发**，这是路线图 [3.5 工具多了怎么选](../../ROADMAP.md#35-工具多了怎么选) 里「工具定义本身就占上下文」的直观体现。
 
 ### 2. 并行调用
 
@@ -189,7 +191,7 @@ except ToolError as e:
 - 输入 token 每轮都在涨。什么时候该开始清理旧的工具结果？这是第 3 阶段的内容。
 - 达到 `max_turns` 时，是直接停、最后一轮禁用工具让模型总结，还是问用户要不要继续？Claude Code 这类真实 harness 是怎么做的？
 - 如果错误信息只写 `declined`、不给下一步建议，模型被拒绝后会怎么做？这能把「模型自己的倾向」和「我的提示词的作用」分开。
-- 实验都只跑了一次。并行调用、按错误提示纠正、拒绝绕过限制，这些行为有多稳定？要回答这个问题，需要每个实验重复多次，这就是路线图 [10.1](../ROADMAP.md#101-agent-evals) 里 pass@k 和 pass^k 要量的东西。
+- 实验都只跑了一次。并行调用、按错误提示纠正、拒绝绕过限制，这些行为有多稳定？要回答这个问题，需要每个实验重复多次，这就是路线图 [10.1](../../ROADMAP.md#101-agent-evals) 里 pass@k 和 pass^k 要量的东西。
 
 ## 参考
 
@@ -197,4 +199,4 @@ except ToolError as e:
 - Anthropic, Parallel tool use：https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use （2026-10-16 查证）
 - Anthropic, Handling stop reasons：https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons （2026-10-16 查证）
 - Anthropic, Pricing：https://platform.claude.com/docs/en/about-claude/pricing （Haiku 5.5 价格与工具系统提示 token 数，2026-10-16 查证）
-- 路线图来源 [H5](../ROADMAP.md#harness-1)（Agent SDK 的 agent loop）、[H6](../ROADMAP.md#harness-1)（Building effective agents）
+- 路线图来源 [H5](../../ROADMAP.md#harness-1)（Agent SDK 的 agent loop）、[H6](../../ROADMAP.md#harness-1)（Building effective agents）
