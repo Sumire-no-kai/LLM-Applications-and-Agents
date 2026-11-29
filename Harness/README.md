@@ -4,7 +4,7 @@ Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent 
 
 学习路线见 [ROADMAP.md](../ROADMAP.md#harness) 的 Harness 部分。
 
-最终目标是做一个自己的 coding agent harness，名字叫 Wippen，每学完一个组件就加进去，详见[第 0 篇的项目目标](00-what-is-harness/README.md#项目目标)。
+最终目标是做一个自己的 coding agent harness，名字叫 [Wippen](https://github.com/Sumire-no-kai/Wippen)，有自己的仓库，每学完一个组件就加进去，详见[第 0 篇的项目目标](00-what-is-harness/README.md#项目目标)。
 
 ## 笔记
 

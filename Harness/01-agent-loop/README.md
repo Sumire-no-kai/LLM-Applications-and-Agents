@@ -4,7 +4,7 @@
 
 前置知识：[第 0 篇 Harness 是什么，由哪些部分组成](../00-what-is-harness/README.md) 讲了为什么需要循环。
 
-完整代码：[agent.py](agent.py)（Python，Anthropic Messages API，不用任何 agent 框架），示例数据在 [workspace/](workspace/)。
+完整代码：[agent.py](agent.py)（Python，Anthropic Messages API，不用任何 agent 框架），示例数据在 [workspace/](workspace/)。这份 loop 也是我的 harness [Wippen](https://github.com/Sumire-no-kai/Wippen) 的起点，复制在它的 [`prototype/`](https://github.com/Sumire-no-kai/Wippen/tree/harness-note-01/prototype) 里（标签 `harness-note-01`）。
 
 运行方法：key 放在仓库根目录的 `.env` 里（照 [.env.example](../../.env.example) 复制一份，`.env` 不会被提交），`agent.py` 启动时会自己读取它。所有笔记共用仓库根目录的虚拟环境：
 
