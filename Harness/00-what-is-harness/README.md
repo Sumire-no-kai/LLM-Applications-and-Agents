@@ -177,7 +177,7 @@
 | 2026-11-29 | 按接口协议适配模型：Anthropic Messages 加 OpenAI 兼容；DeepSeek、GLM、Kimi、Gemini 等平台选好、贴 key 就能用。OpenAI 侧学习用便宜档的 terra 系列，具体型号接入时核实；OpenAI 自家模型接哪套 API 还在商量 | 很多平台提供的都是 OpenAI 兼容的接口，按协议适配一次能覆盖很多家 |
 | 2026-11-29 | 加入「截图与图片输入」：斜杠命令直接调用系统截图，先做 macOS | 在现有的命令行 coding agent 里给截图很不方便，这是我自己用时最想解决的问题 |
 | 2026-11-29 | 在 M2 和 M5 各做一次整体的差距盘点，对照成熟的开源 harness 找缺的功能 | 每篇只对照一个主题，容易漏掉整体上缺的东西 |
-| 2026-11-29 | 项目命名为 Wippen，品牌和终端命令用同一个词；代码目录从 `coding-agent/` 改为 `wippen/` | 学 Pi、Goose、Amp 的做法：名字短、好记、有自己的来历，回放和评测放在一句介绍里讲。wippen 是钢琴击弦机的联动杠杆，把琴键的动作变成受控的击弦，和 harness 的角色一致；和 Tapedeck 放在一起，一个弹奏、一个录音。2026-11-29 查过 PyPI（含 -agent、-cli、-ai、-code 后缀）、npm、Homebrew 和 GitHub，都没有同名的开发者工具；商标没有查 |
+| 2026-11-29 | 项目命名为 Wippen，品牌和终端命令用同一个词；代码目录从 `coding-agent/` 改为 `wippen/` | 学 Pi、Goose、Amp 的做法：名字短、好记、有自己的来历，回放和评测放在一句介绍里讲。wippen 是钢琴击弦机的联动杠杆，把琴键的动作变成受控的击弦，和 harness 的角色一致；和 Tapedeck 放在一起，一个弹奏、一个录音。最后是在 Wippen 和 Fadec 之间二选一：Fadec 取自航空的 FADEC（全权限数字发动机控制），也就是飞机上全权控制发动机的那台计算机，寓意同样贴切，最终选了 Wippen。2026-11-29 查过 PyPI（含 -agent、-cli、-ai、-code 后缀）、npm、Homebrew 和 GitHub，都没有同名的开发者工具；商标没有查 |
 
 ## 问题
 
