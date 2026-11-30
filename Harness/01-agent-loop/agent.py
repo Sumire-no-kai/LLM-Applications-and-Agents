@@ -44,7 +44,8 @@ TOOLS = [
 ]
 READ_ONLY_TOOLS = {"read_file"}  # 只读工具可以并行；有副作用的工具串行执行
 # 最后一轮以一条 role: "system" 消息追加在 messages 末尾，不改顶层的 system。
-# 顶层 system 一变，之前回传的 thinking 块就对不上它生成时的前缀，API 返回 400；追加消息不动前缀，缓存也不受影响。
+# 顶层 system 一变，之前回传的 thinking 块就对不上它生成时的前缀，API 返回 400；追加消息不动已经发过的内容。
+# 缓存另算：最后一轮把 tool_choice 换成 none，会让 messages 部分的缓存失效；本篇没开缓存。
 LAST_TURN_NOTE = (
     "This is the last turn: tools are disabled. "
     "Answer with what you have found so far, and say what is still missing."
