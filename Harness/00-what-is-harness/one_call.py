@@ -6,7 +6,6 @@
 运行：在 PyCharm 里把解释器设成仓库根目录的 .venv，直接运行本文件；
 或者在本目录下执行 ../../.venv/bin/python one_call.py
 """
-
 from pathlib import Path
 
 import anthropic
@@ -21,34 +20,41 @@ MODEL = "claude-haiku-5-5"
 
 def ask(messages: list[dict]) -> str:
     """把 messages 发给模型，打印这次调用的停止原因和 token 用量，返回模型回答的文本。"""
-    # TODO 1：调用 client.messages.create，传入 model=MODEL、max_tokens=2000、messages=messages
-
-    # TODO 2：打印 response.stop_reason，以及 response.usage 里的 input_tokens 和 output_tokens
-
-    # TODO 3：response.content 是一个块的列表。只挑出 block.type == "text" 的块，
-    #         把它们的 block.text 拼成一个字符串返回（Haiku 5.5 可能先返回一个空的 thinking 块，要跳过）
-    ...
+    response = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        messages=messages,
+    )
+    print(
+        f"[stop_reason={response.stop_reason} "
+        f"in={response.usage.input_tokens} out={response.usage.output_tokens}]"
+    )
+    # Haiku 5.5 可能先返回一个空的 thinking 块，这里只提取 text 块并拼接
+    return "".join(block.text for block in response.content if block.type == "text")
 
 
 def exercise_a():
     print("===== 练习 A：不给工具，问它看不到的东西 =====")
-    # TODO 4：构造只有一条 user 消息的 messages，问「scores.csv 里平均分是多少？」，
-    #         调用 ask() 并打印回答
-    ...
+    messages = [{"role": "user", "content": "scores.csv 里平均分是多少？"}]
+    print(ask(messages))
 
 
 def exercise_b():
     print("===== 练习 B1：告诉它你的名字 =====")
-    # TODO 5：问一句类似「你好，我叫小南。」，把回答存到变量里，后面 B3 要用
-    ...
+    greeting = "你好，我叫 Edward。"
+    reply = ask([{"role": "user", "content": greeting}])
+    print(reply)
 
     print("===== 练习 B2：新的一次调用，只问名字 =====")
-    # TODO 6：messages 里只放一条 user 消息「我叫什么名字？」
-    ...
+    print(ask([{"role": "user", "content": "我叫什么名字？"}]))
 
     print("===== 练习 B3：把 B1 的历史一起发过去 =====")
-    # TODO 7：messages 依次放三条：B1 你说的话（user）、B1 它的回答（assistant）、「我叫什么名字？」（user）
-    ...
+    messages = [
+        {"role": "user", "content": greeting},
+        {"role": "assistant", "content": reply},
+        {"role": "user", "content": "我叫什么名字？"},
+    ]
+    print(ask(messages))
 
 
 if __name__ == "__main__":

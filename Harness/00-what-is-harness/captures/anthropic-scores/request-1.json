@@ -1,0 +1,1 @@
+{"max_tokens":2000,"messages":[{"role":"user","content":"scores.csv 里平均分是多少？"}],"model":"claude-haiku-5-5","tools":[{"name":"read_file","description":"Read a UTF-8 text file. Takes a file name, e.g. scores.csv.","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"File name, e.g. scores.csv"}},"required":["path"]}}]}

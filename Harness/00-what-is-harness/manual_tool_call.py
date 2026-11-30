@@ -52,23 +52,47 @@ def main():
     messages = [{"role": "user", "content": QUESTION}]
 
     print("===== 第 1 次调用：带上工具定义 =====")
-    # TODO 1：调用 client.messages.create，除了 model、max_tokens=2000、messages，还要传 tools=TOOLS。
-    #         把返回值存进 response，然后调用 show(response) 看看模型返回了什么
+    response = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        tools=TOOLS,
+        messages=messages,
+    )
+    show(response)
 
-    # TODO 2：从 response.content 里找出 type == "tool_use" 的那个块，存进变量 tool_use。
-    #         （如果模型没有调用工具，就打印一句提示后 return）
+    tool_use = next((block for block in response.content if block.type == "tool_use"), None)
+    if tool_use is None:
+        print("模型没有调用工具，直接结束了。")
+        return
 
     print("===== 你来当 harness：执行模型请求的工具 =====")
-    # TODO 3：从 tool_use.input 里取出 "path"，读取 HERE / path 这个文件的内容，存进变量 file_text，并打印出来。
-    #         想一想：模型能自己做这一步吗？
+    path = tool_use.input["path"]
+    file_text = (HERE / path).read_text(encoding="utf-8")
+    print(f"读取 {path} 的内容：\n{file_text}")
 
     print("===== 第 2 次调用：把工具结果发回去 =====")
-    # TODO 4：往 messages 里再追加两条：
-    #         1) 角色 assistant，content 就是第 1 次的 response.content（整个列表原样放进去）
-    #         2) 角色 user，content 是一个列表，里面放一个 tool_result 块：
-    #            {"type": "tool_result", "tool_use_id": tool_use.id, "content": file_text}
+    # assistant 消息原样放回 response.content（保留 thinking 和 tool_use 块）
+    messages.append({"role": "assistant", "content": response.content})
+    messages.append(
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": tool_use.id,
+                    "content": file_text,
+                }
+            ],
+        }
+    )
 
-    # TODO 5：用同样的参数（别忘了 tools=TOOLS）再调用一次，调用 show() 打印结果
+    response2 = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        tools=TOOLS,
+        messages=messages,
+    )
+    show(response2)
 
 
 if __name__ == "__main__":
