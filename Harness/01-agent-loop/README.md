@@ -75,6 +75,30 @@ for turn in range(1, max_turns + 1):
 - **`max_turns`**：检查放在循环条件上，最后一轮的工具**已经执行**、结果也追加进了历史，只是没有下一轮让模型去看。工具白跑了，用户也拿不到答案。
 - **`token_budget`**：检查放在执行工具之前，所以最后一条 assistant 消息里的 `tool_use` 没有对应的 `tool_result`。如果以后想「续跑」，要先给这些调用补上结果，否则下一次请求会被 API 拒绝。
 
+### 继续还是停：不只看 `tool_use`
+
+我原来以为循环只有一个继续条件，就是 `tool_use`；出错、崩溃、超过限制都是跳出条件。其实不是这样。
+
+**还会让循环继续的情形：**
+
+- **`pause_turn`**：只在用了服务器端工具时出现，比如 Anthropic 托管的网页搜索。服务器那边的工具循环到了迭代上限，先把这一段返回。harness 不用执行任何工具，把这次的 assistant 内容原样发回去，后面不加新的 user 消息，模型就会接着做。自己执行的工具永远走 `tool_use`，不会是 `pause_turn`。我的 loop 把 `tool_use` 以外的都当成停止，只用自己的工具时没问题；以后接服务器端工具，要单独处理 `pause_turn`。
+- **工具出错**：以 `is_error` 回传，循环照常继续，见下一节。实验 3a 里，模型就是照着错误提示改去列目录的。
+- **API 暂时出错**：429 限流、5xx、网络断开，先退避重试，重试几次都失败才停。我的实现还没做这一步，它属于路线图 [9.3 错误恢复](../../ROADMAP.md#93-错误恢复)。
+- **上下文快满了**：可以先清理旧的工具结果，或者把早期对话压缩成摘要，然后继续，不一定要停。这是第 3 阶段上下文工程的内容。
+- **模型想停，但 harness 认为还没做完**：比如测试还没通过。Claude Code 的 Stop hook 可以拦下这次停止：hook 以退出码 2 结束，Claude Code 就不停，把 hook 给的说明交给 Claude 接着做。 [Claude Code hooks 文档（2026-11-30 查阅）](https://code.claude.com/docs/en/hooks)
+
+**跳出的情形**，按谁决定来分：
+
+- **模型**：`end_turn`，也就是不再调用工具了；还有碰到预设停止词的 `stop_sequence`，以及拒答的 `refusal`。
+- **API**：`max_tokens` 和 `model_context_window_exceeded`。`max_tokens` 之后是停还是续，由 harness 决定。如果被截断的是一个不完整的 `tool_use`，参数不全，绝对不能执行，官方建议调大 `max_tokens` 重试。
+- **harness**：`max_turns`、token 或花费的预算、总耗时。也可以在发现同一个调用反复出现时主动停，我的实现没做。
+- **重试也没用的错误**：key 无效（401）、请求格式错（400），或者暂时性错误的重试次数用完了。
+- **人**：按 Ctrl+C 中断。用户拒绝执行不算跳出：它以 `is_error` 回给模型，模型通常会问我想怎么做，然后 `end_turn`。
+
+进程崩溃不是设计好的出口，而是意外，要靠会话保存和恢复来补救。（`pause_turn`、`max_tokens` 等的说明见官方文档 [Handling stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)，2026-11-30 查阅。）
+
+**其实有两层循环。** 上面说的都是一个任务内部、模型和工具之间的来回。`end_turn` 之后，交互式的 harness（比如 Claude Code）还会等我输入下一句，再开始新的一轮。这一篇的 `agent.py` 只有内层：跑完一个任务就退出。
+
 ## 工具出错怎么办：以 is_error 回传
 
 工具出错时，不应该让整个 loop 抛异常退出，而应该把错误写成 `tool_result`，加上 `is_error: true` 交给模型，让它自己决定下一步。代码里所有失败都走同一条路：
