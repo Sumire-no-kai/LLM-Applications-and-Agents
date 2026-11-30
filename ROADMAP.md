@@ -57,7 +57,7 @@
    - 实现引用校验，并用 RAGAS 测 faithfulness。
 
 7. **评估、观测、生产与前沿**（Harness [M10](#m10评估与可观测性)；RAG [M8](#m8生产)、[M6](#m6进阶与前沿)）
-   - 准备 20 个 agent 任务，每个跑 5 次，计算 pass@1 和 pass^5；判分用 code grader 加 LLM judge。
+   - 准备 20 个 agent 任务，每个跑 5 次，计算 pass@1 和 $\mathrm{pass}^{5}$；判分用 code grader 加 LLM judge。
    - 导出 OTel spans。
    - 把 RAG 做成多租户：用 content hash 做增量更新，并测删除后的一致性。
    - 用一个系统设计收尾：「1000 万文档、5000 个租户的企业知识助手」。
@@ -193,7 +193,7 @@ Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent 
 - **深**：
   - 输入越长性能越差，而且离窗口上限还很远时就开始下降。Chroma 测的 18 个模型全部如此，下降程度还受干扰项、needle 与问题相似度的影响。
   - 位置效应：lost in the middle，中间的信息最容易被忽略。
-  - attention budget：token 之间是 n² 的两两关系，上下文越长，注意力摊得越薄。
+  - attention budget：token 之间是 $n^2$ 的两两关系，上下文越长，注意力摊得越薄。
 - **问**：模型都有 1M 上下文了，还需要管理上下文吗？
 - **源**：H8 H9 H10
 
@@ -506,16 +506,16 @@ Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent 
 - **深**：
   - 基本概念：task、trial、grader、transcript、outcome。
   - grader 分三类：代码判分、模型判分、人工判分。
-  - pass@k 看能力，指 k 次里至少成功一次；pass^k 看可靠性，指 k 次全部成功。
+  - pass@k 看能力，指 k 次里至少成功一次；$\mathrm{pass}^{k}$ 看可靠性，指 k 次全部成功。
   - 区分能力评测和回归评测。
   - 评的是 model 加 harness 的整体，优先检查环境的最终状态。
-- **问**：给一个客服 agent 设计 eval。为什么要看 pass^k？
+- **问**：给一个客服 agent 设计 eval。为什么要看 $\mathrm{pass}^{k}$？
 - **源**：H3
 
 #### 10.2 基准及其局限
 - **级**：进阶
 - **深**：
-  - τ-bench：按对话结束时的数据库状态判分，并提出了 pass^k。τ²-bench 进一步让用户也能操作环境（dual-control）。
+  - τ-bench：按对话结束时的数据库状态判分，并提出了 $\mathrm{pass}^{k}$。τ²-bench 进一步让用户也能操作环境（dual-control）。
   - SWE-bench Verified：OpenAI 以测试有缺陷、数据污染为由，已经不再报告这个基准的成绩。
   - SWE-bench Pro 的审计问题（未核实，原文打不开）。
   - 共同的局限：数据污染、测试缺陷、harness 差异、结果方差。
@@ -624,7 +624,7 @@ RAG（检索增强生成）让模型基于外部资料回答：从文档解析�
 - **深**：
   - 结构是 bi-encoder，用对比学习训练（InfoNCE），负样本来自同一批次加上难负样本。
   - 现代模型是多阶段训练：先大规模弱监督预训练，再加 LLM 合成数据，然后做高质量微调，最后合并模型。
-  - 向量做 L2 归一化之后，cosine、点积、L2 的排序是等价的，因为 ‖q−x‖² = 2 − 2q·x。
+  - 向量做 L2 归一化之后，cosine、点积、L2 的排序是等价的，因为 $\lVert q - x\rVert^2 = 2 - 2q \cdot x$。
   - Matryoshka：训练时对多个前缀维度同时算 loss，所以向量可以直接截短使用。
   - 选型可以先看 MTEB 榜单，但一定要在自己的数据上评测。
 - **问**：embedding 模型是怎么训练的？为什么要归一化？Matryoshka 是什么？
@@ -644,7 +644,7 @@ RAG（检索增强生成）让模型基于外部资料回答：从文档解析�
 #### 3.1 为什么需要 ANN
 - **级**：基础
 - **深**：
-  - 精确 kNN 每次查询的代价是 O(N·d)。1000 万条 768 维 float32 向量约 30GB，每次查询都要扫一遍，瓶颈在内存带宽。
+  - 精确 kNN 每次查询的代价是 $O(N \cdot d)$。1000 万条 768 维 float32 向量约 30GB，每次查询都要扫一遍，瓶颈在内存带宽。
   - 高维下 KD-tree 这类空间划分的剪枝会失效，也就是维度灾难。
   - ANN 的思路：少算距离、压缩向量，用小于 1 的召回率换速度。
   - 要分清两种 recall：ANN recall 是相对精确 kNN 而言；检索 recall 是相对人工标注的相关性而言。
@@ -656,7 +656,7 @@ RAG（检索增强生成）让模型基于外部资料回答：从文档解析�
 - **深**：
   - 建索引：用 k-means 训练 nlist 个质心，每个向量放进离它最近的那个质心的列表。
   - 查询：先和所有质心比距离，只扫描最近的 nprobe 个列表。
-  - 代价约为 nlist·d + nprobe·(N/nlist)·d，所以 nlist 取 √N 量级最均衡。
+  - 代价约为 $\mathrm{nlist} \cdot d + \mathrm{nprobe} \cdot \frac{N}{\mathrm{nlist}} \cdot d$，所以 nlist 取 $\sqrt{N}$ 量级最均衡。
   - 召回损失来自真正的近邻落在了相邻的列表里；调大 nprobe，召回率上升，速度下降。
   - 需要先训练，数据分布漂移后要重新训练。
   - 增删容易，适合磁盘和对象存储，这也是 Pinecone、turbopuffer 选用聚类索引的原因。
@@ -677,7 +677,7 @@ RAG（检索增强生成）让模型基于外部资料回答：从文档解析�
 - **级**：基础→进阶
 - **深**：
   - 前身 NSW：在具有 small-world 性质的近邻图上做贪心路由。
-  - 分层：每个节点的最高层数 = ⌊−ln(U)·mL⌋，所以层数呈指数衰减。上层稀疏、长边多，作用类似跳表。
+  - 分层：每个节点的最高层数 = $\lfloor -\ln(U) \cdot \mathrm{mL}\rfloor$，所以层数呈指数衰减。上层稀疏、长边多，作用类似跳表。
   - 查询：先在上层贪心下降，到最底层再用大小为 efSearch 的候选堆做 beam search。
   - 插入：先按 efConstruction 找候选，再用启发式挑选 M 个「方向多样」的邻居。
   - 参数：
