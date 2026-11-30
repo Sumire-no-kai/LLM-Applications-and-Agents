@@ -75,8 +75,8 @@ for turn in range(1, max_turns + 1):
 两种 harness 叫停的时机不一样（实验 5 跑出来才发现我原先写错了）：
 
 - **`max_turns`**：原来检查放在循环条件上，最后一轮的工具**已经执行**、结果也追加进了历史，只是没有下一轮让模型去看。工具白跑了，用户也拿不到答案。
-  2026-11-30 改成了：发请求之前就判断这是不是最后一轮。最后一轮的请求加上 `tool_choice={"type": "none"}`，并在 system 后面加一句「这是最后一轮，工具已禁用，根据已有信息回答，并说明还缺什么」。模型只能回答文字，用户总能拿到一个阶段性答复，停止原因记成 `max_turns`。万一模型在最后一轮还是返回了 `tool_use`，也不执行，直接停。另外两种做法我也想过：最后一轮发现模型还想调工具就直接停、不执行；或者停下来问用户要不要再给几轮。第一种我先试过，见实验 5。
-  改 system 有一个代价：前缀变了，最后一轮用不上 prompt cache。本篇没开缓存，所以不受影响。
+  2026-11-30 改成了：发请求之前就判断这是不是最后一轮。最后一轮的请求加上 `tool_choice={"type": "none"}`，并在 `messages` 末尾追加一条 `role: "system"` 消息：「这是最后一轮，工具已禁用，根据已有信息回答，并说明还缺什么」。模型只能回答文字，用户总能拿到一个阶段性答复，停止原因记成 `max_turns`。万一模型在最后一轮还是返回了 `tool_use`，也不执行，直接停。另外两种做法我也想过：最后一轮发现模型还想调工具就直接停、不执行；或者停下来问用户要不要再给几轮。第一种我先试过，见实验 5。
+  我第一版是把这句话直接接在顶层的 `system` 后面，用真实模型一跑，第 2 轮就报了 400：「Invalid `signature` in `thinking` block. The block is bound to a different conversation……The `system` prompt differs from the one this block was created with.」Haiku 5.5 回传的 `thinking` 块绑定在生成它时的前缀上，也就是 `system`、`tools` 和之前的 `messages`；我改了 `system`，第 1 轮的思考块就对不上了。`tool_choice` 不在核对的范围里，所以关工具只靠它没问题。官方的做法是：对话中途要补充指令，就往 `messages` 末尾追加一条 `role: "system"` 消息，不去改已经发过的内容。这样前缀不变，prompt cache 也不受影响。离线测试发现不了这个问题，因为假的 client 不检查签名。 [Mid-conversation system messages 与 preserved thinking 的规则见 Anthropic 文档（2026-11-30 查阅）](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking)
 - **`token_budget`**：检查放在执行工具之前，所以最后一条 assistant 消息里的 `tool_use` 没有对应的 `tool_result`。如果以后想「续跑」，要先给这些调用补上结果，否则下一次请求会被 API 拒绝。
 
 ### 继续还是停：不只看 `tool_use`
@@ -150,9 +150,9 @@ except ToolError as e:
 - 工具层：直接构造 `tool_use` 块调用 `run_tools`。正常读取、路径越界、文件不存在、脚本报错、未知工具名、缺参数、脚本超时（30 秒）、用户拒绝，都返回了预期的 `is_error` 结果；结果顺序与调用顺序一致。
 - 控制流：用一个假的 client 按剧本返回消息。正常结束、`max_turns`、`token_budget`、`max_tokens` 四种停止方式都按预期退出；`--transcript` 写出的 JSON 可以正常解析。
 
-当时的测试代码没有放进仓库。2026-11-30 改完 `max_turns` 和 transcript 之后，补了一份可以复现的 [test_agent_loop.py](test_agent_loop.py)，同样用假的 client，14 项检查都通过：
+当时的测试代码没有放进仓库。2026-11-30 改完 `max_turns` 和 transcript 之后，补了一份可以复现的 [test_agent_loop.py](test_agent_loop.py)，同样用假的 client，15 项检查都通过：
 
-- 最后一轮的请求带 `tool_choice: none` 和那句提示，前面的轮次不带；
+- 最后一轮的请求带 `tool_choice: none`，`messages` 末尾多一条 `role: "system"` 的提示，前面的轮次都没有；每一轮的顶层 `system` 都一样；
 - 最后一轮能看到上一轮的工具结果，答案正常返回，停止原因记成 `max_turns`；
 - 没到上限就说完了，仍然记成 `end_turn`；
 - 最后一轮万一返回了 `tool_use`，也不执行；
@@ -230,7 +230,7 @@ except ToolError as e:
 | 1 | `tool_use` | `run_python` 列目录（执行了） | 691 / 178 |
 | 2 | `tool_use` | 同时读 `spring.md`、`fall.md`、`scores.csv`（没有执行） | 916 / 145 |
 
-模型走的步骤和 10-16 那次一模一样。工具不再白跑，但最终答案仍然是空的，最后一条 assistant 消息里的 3 个 `tool_use` 也没有对应的 `tool_result`。所以最后改成了上面「停止条件」一节说的做法：最后一轮禁用工具，让模型先给出阶段性答复。改完之后的实际运行结果待补。
+模型走的步骤和 10-16 那次一模一样。工具不再白跑，但最终答案仍然是空的，最后一条 assistant 消息里的 3 个 `tool_use` 也没有对应的 `tool_result`。所以最后改成了上面「停止条件」一节说的做法：最后一轮禁用工具，让模型先给出阶段性答复。第一版把提示接在顶层 `system` 后面，第 2 轮请求直接被 API 以 400 拒绝（见「停止条件」）；transcript 里记下的 `stop` 是 `error`，正好是我给异常退出预留的值。改成追加 `role: "system"` 消息之后的实际运行结果待补。
 
 ## 开放问题
 

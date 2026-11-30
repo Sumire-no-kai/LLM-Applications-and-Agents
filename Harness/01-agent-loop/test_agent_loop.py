@@ -44,7 +44,8 @@ class FakeClient:
         self.messages = self
 
     def create(self, **kw):
-        self.calls.append({k: kw[k] for k in ("system", "tool_choice")} | {"n_messages": len(kw["messages"])})
+        self.calls.append({k: kw[k] for k in ("system", "tool_choice")}
+                          | {"n_messages": len(kw["messages"]), "last_message": dict(kw["messages"][-1])})
         return self.script.pop(0)
 
 
@@ -75,10 +76,12 @@ def check(name, cond):
     max_turns=2,
 )
 check("non-last turn uses tool_choice auto", calls[0]["tool_choice"] == {"type": "auto"})
-check("non-last turn keeps plain system", agent.LAST_TURN_NOTE not in calls[0]["system"])
+check("non-last turn has no last-turn note", calls[0]["last_message"]["role"] == "user")
 check("last turn uses tool_choice none", calls[1]["tool_choice"] == {"type": "none"})
-check("last turn system carries the note", calls[1]["system"].endswith(agent.LAST_TURN_NOTE))
-check("last turn sees the tool result (3 messages)", calls[1]["n_messages"] == 3)
+check("top-level system is the same on every turn", calls[1]["system"] == calls[0]["system"])
+check("last turn appends a role: system note at the end",
+      calls[1]["last_message"] == {"role": "system", "content": agent.LAST_TURN_NOTE})
+check("last turn still sees the tool result (user, assistant, user, system)", calls[1]["n_messages"] == 4)
 check("answer is returned", text_out == "partial")
 check("stop is max_turns", stop == "max_turns" and rec["stop"] == "max_turns")
 check("turns recorded", [t["turn"] for t in rec["turns"]] == [1, 2] and rec["turns"][1]["stop_reason"] == "end_turn")
@@ -98,7 +101,8 @@ check("last-turn tool_use is not executed", stop == "max_turns" and rec["message
 
 # 4. max_turns=1: the only turn is the last turn.
 (_, stop, _, _), calls, _ = run([resp("end_turn", [text("x")])], max_turns=1)
-check("max_turns=1 disables tools on its only turn", calls[0]["tool_choice"] == {"type": "none"} and stop == "max_turns")
+check("max_turns=1 disables tools on its only turn",
+      calls[0]["tool_choice"] == {"type": "none"} and calls[0]["last_message"]["role"] == "system" and stop == "max_turns")
 
 # 5. max_turns=0: no request at all.
 (_, stop, turns, _), calls, rec = run([], max_turns=0)

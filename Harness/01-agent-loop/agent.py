@@ -43,9 +43,10 @@ TOOLS = [
     },
 ]
 READ_ONLY_TOOLS = {"read_file"}  # 只读工具可以并行；有副作用的工具串行执行
-# 最后一轮附在 system 后面。改了 system，前缀就变了，这一轮用不上 prompt cache；本篇没开缓存，不受影响。
+# 最后一轮以一条 role: "system" 消息追加在 messages 末尾，不改顶层的 system。
+# 顶层 system 一变，之前回传的 thinking 块就对不上它生成时的前缀，API 返回 400；追加消息不动前缀，缓存也不受影响。
 LAST_TURN_NOTE = (
-    " This is the last turn: tools are disabled. "
+    "This is the last turn: tools are disabled. "
     "Answer with what you have found so far, and say what is still missing."
 )
 
@@ -143,12 +144,14 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
     try:
         for turn in range(1, max_turns + 1):
             # 最后一轮禁用工具，让模型根据已有信息给出阶段性答复，而不是请求一个没机会执行的工具。
-            # tools 照常传：历史里已经有 tool_use 块，工具定义还要带上。
+            # tools 照常传：历史里已经有 tool_use 块，工具定义还要带上；关工具只靠 tool_choice。
             last = turn == max_turns
+            if last:
+                messages.append({"role": "system", "content": LAST_TURN_NOTE})
             response = client.messages.create(
                 model=MODEL,
                 max_tokens=16_000,
-                system=(system + LAST_TURN_NOTE) if last else system,
+                system=system,
                 tools=TOOLS,
                 tool_choice={"type": "none"} if last else {"type": "auto"},
                 messages=messages,
