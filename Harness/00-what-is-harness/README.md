@@ -383,12 +383,51 @@ Python 读完文件后，把第一轮的 `content` 原样放进一条 `assistant
 
 ## 3. 组成地图
 
-（待写）
+### 练习 C 里已经有的组件
+
+我问「`scores.csv` 里平均分是多少？」时，`main()` 在一个函数里承担了 harness 的五项职责。 [练习 C 的代码](manual_tool_call.py#L51)
+
+| 组件 | 在练习 C 里做什么 |
+| --- | --- |
+| **任务输入与模型调用** | 把问题 `QUESTION` 放进第一条 `user` 消息，选好 `MODEL`，带上工具定义和单次输出上限 `max_tokens`，通过 SDK 发出请求。 |
+| **工具定义与执行** | `TOOLS` 让模型知道 `read_file` 接收 `path`。收到 `tool_use` 后，Python 取出路径并读取文件，再给结果标上原来的调用 ID。 |
+| **上下文** | `messages` 初始只有问题。第一次请求结束后，我把模型的工具请求和 Python 读到的 CSV 文本追加进去，让第二次请求同时带上原问题和分数。 |
+| **执行流程与结束条件** | 第一次响应没有 `tool_use` 就结束。有的话，取第一条工具请求，执行后再调一次模型，通过 `show()` 打印第二次响应的摘要，然后结束。 |
+| **输出与日志** | `show()` 显示模型的文字回答，也打印工具名、参数、停止原因和 token 用量。从终端就能看到模型哪一轮请求读文件、哪一轮给出答案。 |
+
+### 同一个任务变复杂以后
+
+如果我接着问「把这个目录里的几份成绩表都读一遍，对比各班的平均分」，就会遇到更多决定。比如模型一次要读三份文件，或者读完一份之后才知道下一份在哪。harness 需要根据每轮的结果继续执行，也要知道什么时候停。
+
+| 组件 | 要解决的问题 |
+| --- | --- |
+| **Agent loop 与错误处理** | 每轮根据响应决定继续还是结束。遇到工具请求就执行并回传，文件不存在时把错误交给模型，让它决定是否换个文件名。轮数或 token 达到预算时结束。 [路线图 1.2](../../ROADMAP.md#12-agent-loop-与停止条件) |
+| **上下文管理** | 一次读多份长 CSV 时，挑哪些数据发给模型。可以只读取相关的行列、清理旧工具结果，或在需要时按路径重新读。多轮对话变长后，也可以把早期对话压缩成摘要。 [路线图 2.3](../../ROADMAP.md#23-管理上下文的手段) |
+| **工具调度与扩展** | 有多个工具时，按名字找到实现、校验参数，再决定怎么执行。几份相互独立的文件可以并行读。需要接入外部工具时，可以用 MCP。 [路线图 M3](../../ROADMAP.md#m3工具与-mcp) |
+| **权限与隔离** | 决定工具能读哪些路径、能否修改成绩表。需要批准的操作执行前先询问，沙箱限制工具进程能访问的资源。 [路线图 M7](../../ROADMAP.md#m7安全与访问控制) |
+| **会话保存与恢复** | 如果处理到一半退出，把会话和进度存下来，下次能从已完成的步骤继续。恢复时再决定哪些历史要放进当前的 `messages`。 [路线图 9.2](../../ROADMAP.md#92-持久执行与人工介入hitl) |
+| **观测与评测** | 分别记录模型和工具的耗时、调用结果和结束原因。在同一批任务上检查结果，比如成绩表的平均分算得对不对、缺文件时能不能合理结束。 [路线图 M10](../../ROADMAP.md#m10评估与可观测性) |
+
+我在第 1 篇把固定的两次请求改成由模型响应驱动的循环，加上了轮数和 token 上限，也能处理同一轮返回的多个工具请求。 [第 1 篇：手写 agent loop](../01-agent-loop/README.md)
 
 ## 4. 对照真实的 harness
 
-（待写：Codex、Claude Code、OpenCode、DeepSeek Harness 等，以及我们第一篇的 loop。）
+我还是用 `scores.csv` 来问平均分，假设文件就在各自的工作目录里。只有第 1 篇那一栏是真跑过的实验，当时还问了谁的分数最低。另外四个项目我没有实际运行，下面的调用是按 2026-11-30 查阅的官方文档和公开源码推出来的。
+
+| Harness | 模型可以发出什么请求 | Harness 怎么执行、回传什么 |
+| --- | --- | --- |
+| **Codex CLI** | 用 shell 工具 `exec_command`，例如提交 `{"cmd":"cat scores.csv"}`。 | Codex 在工作目录里运行这条命令，运行时受沙箱和审批规则限制。文件内容出现在命令输出里，由 Codex 包装成工具结果。因为跑的是 shell，模型也可以直接用 `awk` 这类命令算平均分，不用把整个文件读回来。 [命令执行源码](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs) · [沙箱与审批文档](https://developers.openai.com/codex/agent-approvals-security) |
+| **Claude Code** | 用内置的 `Read` 读取 `scores.csv`。长文件可以用 `offset` 和 `limit` 分段读。 | Claude Code 按文件访问权限处理请求，把读到的内容作为工具结果交回循环。默认权限模式下，读工作目录里的文件不需要我批准。 [Read 工具](https://code.claude.com/docs/en/tools-reference#read-tool-behavior) · [权限规则](https://code.claude.com/docs/en/permissions#permission-system) · [Agent loop](https://code.claude.com/docs/en/how-claude-code-works#the-agentic-loop) |
+| **OpenCode** | 用 `read`，例如传 `{"path":"scores.csv"}`。也可以传 `offset` 和 `limit`。 | 工具按读取权限检查路径，返回带行号的内容。读到分页边界时，结果会告诉模型可以从哪个 `offset` 继续读。 [工具文档](https://opencode.ai/docs/tools/#read) · [read 实现](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/tool/plugin/read.ts) |
+| **DeepSeek Harness** | 在启用文件工具插件的配置里，用 `read`，例如传 `{"file_path":"scores.csv"}`。也支持 `offset` 和 `limit`。 | DeepSeek Harness 的工具都是插件：文件插件把 `read` 登记到工具表里，loop 按名字查表找到它，读出带行号的文本。调用和结果都记成会话事件，也就是一条条往后追加的日志，下一轮从日志拼出历史。 [read 实现](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/fs/tool-fs/src/read.ts) · [工具调度](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/tools.md) · [会话与 loop](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/core.md) |
+| **第 1 篇的 agent loop** | 实验里模型调用 `read_file`，传入 `{"path":"scores.csv"}`。 | `execute()` 按名字找到实现，`read_file()` 确认路径在工作目录内后读取 UTF-8 文本，超过字符上限就截断。loop 按调用 ID 把 `tool_result` 放回 `messages`，再请求模型。实验中模型用返回的文本算出了 `78.75`。 [第 1 篇代码](../01-agent-loop/agent.py) · [实验记录](../01-agent-loop/README.md) |
+
+### 和第 1 篇对照
+
+- **读到多少内容，由工具决定。** 这份 CSV 很短，整个文本可以放进结果。文件变大后，第 1 篇的 `read_file` 只返回截断后的开头。Claude Code、OpenCode 和 DeepSeek Harness 的文件工具支持指定读哪一段，模型可以根据已有内容决定接下来要不要读下一段。
+- **工具能访问什么，由执行层决定。** 第 1 篇的路径检查写在 `read_file()` 里，`run_python` 不受它限制，默认先问我是否同意，然后以本机进程的权限运行。上面几家把限制放在执行那一层：Codex 用沙箱和审批规则管住命令进程，Claude Code 和 OpenCode 在工具执行前按权限规则检查。 [第 1 篇的路径检查](../01-agent-loop/agent.py#L58) · [第 1 篇：我注意到的一个漏洞](../01-agent-loop/README.md#我注意到的一个漏洞)
+- **来回两步可以变成循环。** 模型发出工具请求，harness 执行，再把结果发回模型。拿到 CSV 后，模型可以回答，也可以继续请求另一个工具。第 1 篇直接往内存里的 `messages` 追加结果。DeepSeek Harness 把工具调用和结果记为会话事件，后续步骤再从日志组装历史。两种实现都能让下一轮模型用上刚读到的分数。
 
 ## 5. 我的回答：介绍一下 harness
 
-（待写）
+我理解的 harness，就是负责把模型和工具串起来、让它们一起完成任务的那层程序。比如我问「`scores.csv` 里平均分是多少？」harness 会把问题和可用工具的说明一起发给模型。模型看完说「我要用 `read_file` 读 `scores.csv`」，并给出文件路径。接到这个请求后，我写的 Python 代码才真正去读文件，再把文件内容和这次工具调用的 ID 一起发回模型。模型拿到四个分数，算出平均分是 78.75。要是模型还想用工具，harness 就继续执行、回传，直到模型给出答案，或者达到预先设定的停止条件。这个过程就是 agent loop。除了这个循环，harness 还要管上下文怎么取舍、哪些操作要先批准、工具在什么环境里运行，以及整个过程怎么记录，第 3 节的第二张表列的就是这些。
