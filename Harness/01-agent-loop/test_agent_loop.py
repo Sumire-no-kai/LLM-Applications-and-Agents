@@ -114,4 +114,23 @@ check("max_turns=0 makes no request", calls == [] and stop == "max_turns" and tu
 )
 check("token_budget stops", stop == "token_budget" and len(calls) == 1)
 
+# 7. Reads on either side of a write see the file at that point in the batch.
+write_scores = (
+    "from pathlib import Path\n"
+    "Path('scores.csv').write_text('name,score\\na,2\\n', encoding='utf-8')"
+)
+mixed_batch = [
+    tool_use("before", "read_file", {"path": "scores.csv"}),
+    tool_use("update", "run_python", {"code": write_scores}),
+    tool_use("after", "read_file", {"path": "scores.csv"}),
+]
+_, calls, _ = run([resp("tool_use", mixed_batch), resp("end_turn", [text("done")])], max_turns=3)
+results = calls[1]["last_message"]["content"]
+check("mixed batch returns results in request order",
+      [result["tool_use_id"] for result in results] == ["before", "update", "after"])
+check("mixed batch reads before and after the write",
+      results[0]["content"] == "name,score\na,1\n"
+      and not results[1].get("is_error")
+      and results[2]["content"] == "name,score\na,2\n")
+
 sys.exit(1 if failures else 0)

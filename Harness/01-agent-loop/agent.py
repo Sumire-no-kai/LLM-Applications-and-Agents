@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
 from pathlib import Path
 
 import anthropic
@@ -42,7 +43,7 @@ TOOLS = [
         },
     },
 ]
-READ_ONLY_TOOLS = {"read_file"}  # 只读工具可以并行；有副作用的工具串行执行
+READ_ONLY_TOOLS = {"read_file"}  # 连续的只读调用可以并行
 # 最后一轮以一条 role: "system" 消息追加在 messages 末尾，不改顶层的 system。
 # 顶层 system 一变，之前回传的 thinking 块就对不上它生成时的前缀，API 返回 400；追加消息不动已经发过的内容。
 # 缓存另算：最后一轮把 tool_choice 换成 none，会让 messages 部分的缓存失效；本篇没开缓存。
@@ -119,16 +120,15 @@ def require_str(tool_input: dict, key: str) -> str:
 
 
 def run_tools(blocks: list, workdir: Path, auto_approve: bool) -> list[dict]:
-    """只读工具并发执行，其余按原顺序串行；结果按 tool_use 的原顺序放进同一条 user 消息。"""
-    results: dict[str, dict] = {}
-    read_only = [b for b in blocks if b.name in READ_ONLY_TOOLS]
+    """连续的只读调用并发执行，遇到其他调用时串行执行，结果按原顺序返回。"""
+    results: list[dict] = []
     with ThreadPoolExecutor() as pool:
-        for block, result in zip(read_only, pool.map(lambda b: execute(b, workdir, auto_approve), read_only)):
-            results[block.id] = result
-    for block in blocks:
-        if block.name not in READ_ONLY_TOOLS:
-            results[block.id] = execute(block, workdir, auto_approve)
-    return [results[b.id] for b in blocks]
+        for read_only, group in groupby(blocks, key=lambda block: block.name in READ_ONLY_TOOLS):
+            if read_only:
+                results.extend(pool.map(lambda block: execute(block, workdir, auto_approve), group))
+            else:
+                results.extend(execute(block, workdir, auto_approve) for block in group)
+    return results
 
 
 def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto_approve: bool, transcript: Path | None):

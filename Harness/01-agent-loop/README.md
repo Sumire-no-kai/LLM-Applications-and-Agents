@@ -131,8 +131,8 @@ except ToolError as e:
 
 模型一次可能返回好几个 `tool_use` 块。API 不规定执行顺序，由 harness 决定：
 
-- `read_file` 是只读的，用线程池并发执行；
-- `run_python` 有副作用，按原顺序串行执行；
+- 连在一起的 `read_file` 调用用线程池并发执行。
+- 遇到 `run_python` 时，先等前面的读取全部完成，再执行这条调用。它执行完之后，后面的读取才能开始。
 - 不管怎么执行，**所有结果都按原顺序放进同一条 user 消息**。官方文档专门提醒：每个结果单独发一条 user 消息，会「教会」模型不再并行调用。（Parallel tool use，2026-10-16 查证）
 
 ## 我注意到的一个漏洞
@@ -150,14 +150,15 @@ except ToolError as e:
 - 工具层：直接构造 `tool_use` 块调用 `run_tools`。正常读取、路径越界、文件不存在、脚本报错、未知工具名、缺参数、脚本超时（30 秒）、用户拒绝，都返回了预期的 `is_error` 结果；结果顺序与调用顺序一致。
 - 控制流：用一个假的 client 按剧本返回消息。正常结束、`max_turns`、`token_budget`、`max_tokens` 四种停止方式都按预期退出；`--transcript` 写出的 JSON 可以正常解析。
 
-当时的测试代码没有放进仓库。2026-11-30 改完 `max_turns` 和 transcript 之后，补了一份可以复现的 [test_agent_loop.py](test_agent_loop.py)，同样用假的 client，15 项检查都通过：
+当时的测试代码没有放进仓库。2026-11-30 改完 `max_turns` 和 transcript 之后，补了一份可以复现的 [test_agent_loop.py](test_agent_loop.py)，同样用假的 client，17 项检查都通过：
 
 - 最后一轮的请求带 `tool_choice: none`，`messages` 末尾多一条 `role: "system"` 的提示，前面的轮次都没有；每一轮的顶层 `system` 都一样；
 - 最后一轮能看到上一轮的工具结果，答案正常返回，停止原因记成 `max_turns`；
 - 没到上限就说完了，仍然记成 `end_turn`；
 - 最后一轮万一返回了 `tool_use`，也不执行；
 - `--max-turns 1` 和 `0` 这两个边界；
-- `token_budget` 照常生效，transcript 里每轮的停止原因和用量都对。
+- `token_budget` 照常生效，transcript 里每轮的停止原因和用量都对；
+- 一轮里依次请求「读、写、读」时，第一次读到旧内容，第二次读到写进去的新内容，结果仍按请求的顺序返回。这一项真的会用 `run_python` 改文件。
 
 ## 实验记录
 
@@ -250,6 +251,98 @@ except ToolError as e:
 1. **每次模型调用都记下停止原因和用量。** Wippen 不单独写 transcript，每调用一次模型，就往事件日志里追加一条事件，`stop_reason` 和完整的 `usage` 都在里面。以后的耗时实验和花费统计，都从这些事件算出来。
 2. **到轮数上限时，最后一轮关掉工具。** 最后一轮的请求用 `tool_choice: {"type": "none"}`，`tools` 照常传，让模型给出阶段性答复，停止原因记成 `max_turns`。模型看不到结果的工具调用，一律不执行。
 3. **已经发给模型的内容不改，只往后追加。** 顶层的 `system`、工具列表和之前的消息，整个对话里一个字都不动；中途要补充的提醒、权限变化，都作为新消息追加。实验 5 里那个 400 就是因为改了 `system`；改动前缀还会让 prompt cache 失效。以后要中途增减工具、压缩历史时，也得用模型提供方文档里不改动前缀的做法，做到那一步时再查。这和 Wippen「只追加的事件日志」的设计原则是同一个思路。
+
+## 我的回答
+
+对应路线图 [1.2 Agent loop 与停止条件](../../ROADMAP.md#12-agent-loop-与停止条件) 的三个问题，用自己的话把这篇学到的内容收个尾。
+
+### 1. 写出 loop 的伪代码
+
+用大白话说，agent loop 干的就是一件事：**把历史发给模型，模型说要调工具我就替它跑、把结果再送回去，如此循环，直到模型自己收尾，或者被我定的规矩叫停。**
+
+```text
+messages = [user(任务)]
+turns = []
+used_tokens = 0
+stop = "max_turns"（若 max_turns <= 0）否则 "error"
+
+try:
+    for turn in 1 .. max_turns:
+        is_last = (turn == max_turns)
+        if is_last:
+            # 不改顶层 system，只在末尾追加一条提醒，避免破坏已发前缀和 thinking 签名
+            messages.append(system("这是最后一轮，工具已禁用，请根据已有信息总结并说明还缺什么"))
+
+        response = 调用模型(
+            system = 顶层系统提示,
+            tools = 工具定义列表,                 # 历史里有 tool_use，最后一轮也要照常带上
+            tool_choice = "none" if is_last else "auto",
+            messages = messages,
+        )
+
+        # 记账：累加 token，并留住这一轮的停止原因和完整用量
+        used_tokens += response.usage.input_tokens + response.usage.output_tokens
+        turns.append({turn, stop_reason: response.stop_reason, usage: response.usage})
+
+        # 整块原样追加 assistant 消息（保留 thinking 块和 tool_use 块）
+        messages.append(assistant(response.content))
+
+        # 出口 1：模型不再请求工具（正常结束 end_turn，或 max_tokens、refusal 等）
+        if response.stop_reason != "tool_use":
+            stop = "max_turns" if (is_last and response.stop_reason == "end_turn") else response.stop_reason
+            break
+
+        # 出口 2：累计 token 超预算，在执行工具前截停
+        if used_tokens >= token_budget:
+            stop = "token_budget"
+            break
+
+        # 出口 3：兜底保险——最后一轮万一还是返回了 tool_use，绝不白跑
+        if is_last:
+            stop = "max_turns"
+            break
+
+        # 还没停：执行工具（出错或用户拒绝都包成 is_error 的 tool_result，不让循环崩溃）
+        tool_uses = 提取所有 tool_use 块(response.content)
+        tool_results = 执行工具(tool_uses)        # 连续的只读调用并发，遇到有副作用的调用按顺序执行
+        messages.append(user(tool_results))       # 这一批所有结果放进同一条 user 消息
+finally:
+    # 哪怕中途报错或被中断，也把已跑完的轮次、用量、停止原因和 messages 落盘
+    保存 transcript(model, stop, total_tokens=used_tokens, turns, messages)
+```
+
+这套伪代码里最容易漏掉、踩过坑才记住的细节有四个：一是 `assistant` 的 `content` 必须整块原样留住，不能只留文字（思考块和 `tool_use` 块后面还要带回去）；二是已经发过的前缀不改，中途加提醒要往 `messages` 后面追加；三是模型看不到结果的工具调用坚决不执行；四是 `finally` 里存日志，而且要把每轮用量和停止原因一起存下来，别只存 `messages`。
+
+### 2. 怎么防止死循环和成本失控？
+
+**不能指望模型自己停，要在 harness 的代码里加硬边界：轮数上限、token 或费用预算、单次输出和工具的超时与截断；再让错误信息给出下一步、管好上下文，减少空转。**
+
+loop 的继续条件是「模型还想调工具就接着跑」，停不停实际上交给了模型，而它常常停不下来：
+
+- **原地踩同一个坑**：工具只回一句含糊的 `failed`，或者文件、权限本来就不存在，它就换着花样反复重试。
+- **来回拉锯**：修好报错 A 又改出 B，修 B 又改回 A。
+- **忘了试过什么，或不知道什么时候算够**：上下文一长就重走老路；任务太宽泛（「再优化一下」）就一直小修小补。
+- **被推回循环**：工具结果里藏着让它继续调工具的诱导，或者 Stop hook 的验收条件永远满足不了。
+
+后果会滚雪球：每轮都要重发全部历史，累计的 input token 大致按轮数的平方往上涨；重复的报错把有用的上下文挤掉，模型越跑越糊涂；有副作用的操作还可能把原本好的代码越改越坏。所以要在代码里防住：
+
+1. **轮数上限（`max_turns`）。** 到点就结束。像本篇改完之后那样，最后一轮用 `tool_choice: {"type": "none"}` 关掉工具，让模型说清做完了什么、还缺什么，而不是白跑一轮工具、最后吐个空结果。
+2. **预算上限（`token_budget`，以后按费用）。** 每轮累加 `input_tokens + output_tokens`，超了就在执行下一批工具前叫停。开了 prompt cache 以后，要按输入、输出和缓存命中各自的单价折算成钱。
+3. **单次调用和单个工具的上限。** 请求带 `max_tokens`；工具设超时（`run_python` 30 秒）和输出截断（超过 10,000 字符截断），防止一个脚本卡死程序，或者一次读进几兆日志把下一轮撑爆。
+4. **错误信息给出下一步。** 出错不让循环崩溃，用 `is_error: true` 把原因和建议回给模型，比如文件不存在时告诉它可以列目录，让它尽快换路子。以后还可以加退避重试和熔断：同样的失败连续出现就停。
+5. **管好上下文。** 保持已发内容稳定以命中 prompt cache，清理旧的工具结果，必要时压缩历史。这是后面上下文工程的内容。
+
+### 3. 一次返回多个 tool call 时怎么执行？
+
+**互不影响的只读调用可以并发，其余按顺序执行；每个调用都要有一个结果，全部按原顺序放进同一条 user 消息。**
+
+模型在一轮里可以同时发出好几个 `tool_use`（比如实验 2 里一次读 `spring.md` 和 `fall.md`）。协议不管你怎么跑，但对「怎么回传」有硬规定，处理起来分三步：
+
+1. **连续的只读调用可以并发，有副作用的调用按顺序执行。**
+   - 连续的 `read_file` 调用互相不改状态，可以交给线程池并发执行。
+   - `run_python` 可能写文件，也可能要人工审批。我会先等前面的读取完成，再运行它，后面的读取等它结束后再开始。比如一轮里依次请求「读成绩、改成绩、再读成绩」，第一次读看到旧成绩，第二次读看到新成绩。
+2. **单个失败不能拖垮整批。** 哪怕这一批里有 3 个调用、第 2 个报错或者被用户拒绝了，也不能直接抛异常中断循环；而是把失败的那一条转成带 `is_error: true` 的 `tool_result`，其余照常处理，保证**每一个 `tool_use` 都有对应的结果**（漏掉任何一个，下一轮 API 都会直接报错拒绝）。
+3. **结果按原顺序打包进同一条 `user` 消息回传。** 并发执行时，先跑完的可能是后面的工具（比如实验 2 里 `fall.md` 比 `spring.md` 先读完），但拼回去的时候必须按模型原来发出的顺序排好，用各自的 `tool_use_id` 一一对应，并且**全部塞进同一条 `user` 消息里**。不能每个结果拆成一条单独的 `user` 消息：官方文档专门提醒，拆开发会「教会」模型以后不再并行调用工具；另外在 Anthropic Messages API 里，同一条 `user` 消息中的 `tool_result` 块必须排在任何文字块前面。
 
 ## 开放问题
 
