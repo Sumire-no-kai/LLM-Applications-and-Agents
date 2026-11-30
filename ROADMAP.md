@@ -209,6 +209,7 @@ Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent 
   - 成本上：保持前缀稳定、只追加不改写，以提高 KV-cache 命中率。Manus 把命中率当作最重要的指标。
 - **问**：compaction 会丢什么，怎么补救？怎样设计上下文才能提高缓存命中？
 - **源**：H5 H8 H11 H12
+- **笔记**：[上下文管理：历史太长时，留下什么？](Harness/02-context-management/README.md)
 
 ### M3　工具与 MCP
 
