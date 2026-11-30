@@ -343,6 +343,37 @@ Python 读完文件后，把第一轮的 `content` 原样放进一条 `assistant
 
 假设下一轮我问「Dave 得了多少分？」只要把包含 `dave,68` 的工具结果继续带上，模型就能从历史里读到 68。这里保存的是读取当时的文本。即使磁盘文件后来改了，旧消息里的分数也不会跟着变。文件很大时，可以只读相关行，也可以保留路径、需要时再读。怎么决定保留、重读或压缩哪些内容，留到上下文工程专门讨论。 [路线图 2.3 管理上下文的手段](../../ROADMAP.md#23-管理上下文的手段)
 
+### 每次都重发历史，缓存命中又是什么
+
+上面说过，第二次请求要把第一次的问题和工具调用原样再发一遍，对话越长，每次重发的内容就越多。这一步省不掉：GPT 是在已有 token 后面续写，模型要往下写，就得处理前面的每一个 token。常说的「缓存命中」省的不是重发，而是服务器的计算。
+
+```text
+请求 1：[工具定义][system][问题]
+请求 2：[工具定义][system][问题][tool_use][tool_result]
+        └── 和请求 1 一字不差的开头 ──┘└──── 新增的 ────┘
+               命中：不用重算                要重新算
+```
+
+服务器收到请求后，查一下这段开头最近有没有算过。查到了叫**命中**，直接用之前算好的结果；没查到叫**未命中**，从头算，再按设置存起来给后面的请求用。存下来的不是对话文本：Anthropic 的文档说，缓存期间放在内存里的是 KV cache 表示和哈希，过期后就删掉。这和我写 GPT-2 时生成阶段的 KV cache 是同一个思路，只是从一次生成的内部，延长到了下一个请求。
+
+几个容易误会的地方：
+
+- **历史照样要发。** 命中省的是计算，所以更便宜，第一个 token 也来得更快；请求里该带的内容一样不少。
+- **看的是开头是否一字不差。** Anthropic 按 `tools`、`system`、`messages` 的顺序拼出前缀，用这段前缀算出的哈希去查缓存，而不是按对话来查。前面改了一个字，比如 system 里带上了当前时间，后面就全部用不上缓存。
+- **缓存会过期。** Anthropic 默认保留 5 分钟，每用一次重新计时，也可以设成 1 小时。
+
+**练习 C 为什么没有命中。** 两次响应的 `usage` 里，`cache_creation_input_tokens` 和 `cache_read_input_tokens` 都是 0，说明没有写入也没有读取缓存。Anthropic 要在请求里加 `cache_control` 才会缓存，练习里没有加。就算加了也不够长：Haiku 5.5 至少 512 token 的前缀才能缓存，第一次请求只有 415 个。文档说这种请求会照常处理，不报错，只是不缓存。
+
+三家的做法（2026-11-30 查阅官方文档）：
+
+| API | 要不要自己开启 | 前缀至少多长 | 在哪看命中了多少 |
+| --- | --- | --- | --- |
+| Anthropic | 要，在请求里加 `cache_control` | 按模型不同，Haiku 5.5 是 512 token | `usage.cache_read_input_tokens`；写入看 `cache_creation_input_tokens` |
+| OpenAI | 不用，支持的模型默认开启 | GPT-5.6 及以后是 1,024 token | Responses API 的 `usage.input_tokens_details.cached_tokens` |
+| Gemini | 隐式缓存在 Gemini 2.5 及以后的模型上默认开启；另有手动创建缓存对象的显式缓存 | 按模型是 2,048 或 4,096 token | `usage.total_cached_tokens` |
+
+读缓存比普通输入便宜很多，写缓存反而略贵。以 Anthropic 为例，读是普通输入价的 0.1 倍，写入 5 分钟的缓存是 1.25 倍，具体倍数按模型不同。在我自己的任务上能省多少钱、快多少，留到上下文工程那篇实测。 [Anthropic 提示缓存](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) · [OpenAI 提示缓存](https://developers.openai.com/api/docs/guides/prompt-caching) · [Gemini 缓存](https://aistudio.google.com/docs/caching)
+
 ### Anthropic 和 OpenAI 的写法
 
 三套 API 的区别只在字段名：工具定义、调用请求和执行结果各放在哪个字段里。工具名、说明、参数规则和读文件的实现，都是我自己写的。不管用哪一套，harness 都是先发工具定义，收到调用请求后在本地执行，再带上调用 ID 交回结果。表中的字段按 2026-11-30 查阅的官方文档整理。
