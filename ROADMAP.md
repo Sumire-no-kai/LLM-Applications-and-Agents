@@ -144,6 +144,7 @@ Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent 
   - harness 的每个组件都编码了「模型自己做不到什么」的假设，模型升级后要重新检验这些假设。
 - **问**：harness 和 LangGraph、OpenAI Agents SDK 是什么关系？同一个模型换一套 harness，分数为什么会变？
 - **源**：H1 H2 H3 H4 H7
+- **笔记**：[Harness 导论：它是什么，我要做出什么](Harness/00-what-is-harness/README.md)
 
 #### 1.2 Agent loop 与停止条件
 - **级**：基础
@@ -164,6 +165,7 @@ Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent 
   - 先直接调 API，确实有收益时再加复杂度。
 - **问**：什么样的任务不该做成 agent？
 - **源**：H6
+- **笔记**：[Harness 导论：它是什么，我要做出什么](Harness/00-what-is-harness/README.md)
 
 #### 1.4 长时程 harness
 - **级**：进阶

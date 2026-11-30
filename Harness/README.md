@@ -8,5 +8,5 @@ Harness 指模型之外、把 LLM 变成可工作 agent 的全部部分：agent 
 
 ## 笔记
 
-- [Harness 导论：它是什么，我要做出什么](00-what-is-harness/README.md)：这组笔记怎么学、项目目标，以及从调用一次模型 API 讲到为什么需要循环、harness 由哪些部分组成。（写作中）
+- [Harness 导论：它是什么，我要做出什么](00-what-is-harness/README.md)：这组笔记怎么学、项目目标，从调用一次模型 API 讲到为什么需要循环，再到 harness 由哪些部分组成、和现有的 harness 怎么对照。
 - [手写一个 agent loop：最少需要哪些东西？](01-agent-loop/README.md)：不用框架写约 200 行的 loop，讲清停止条件、工具错误以 `is_error` 回传、多个工具调用怎么执行。
