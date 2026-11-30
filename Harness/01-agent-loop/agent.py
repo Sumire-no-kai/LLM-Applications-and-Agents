@@ -43,6 +43,11 @@ TOOLS = [
     },
 ]
 READ_ONLY_TOOLS = {"read_file"}  # 只读工具可以并行；有副作用的工具串行执行
+# 最后一轮附在 system 后面。改了 system，前缀就变了，这一轮用不上 prompt cache；本篇没开缓存，不受影响。
+LAST_TURN_NOTE = (
+    " This is the last turn: tools are disabled. "
+    "Answer with what you have found so far, and say what is still missing."
+)
 
 
 class ToolError(Exception):
@@ -131,19 +136,32 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
         "Use the tools to inspect files and run Python when that helps; answer concisely once you are done."
     )
     messages = [{"role": "user", "content": task}]
+    turns = []
     used_tokens = 0
-    stop = "max_turns"
+    stop = "max_turns" if max_turns <= 0 else "error"
+    turn = 0
     try:
         for turn in range(1, max_turns + 1):
+            # 最后一轮禁用工具，让模型根据已有信息给出阶段性答复，而不是请求一个没机会执行的工具。
+            # tools 照常传：历史里已经有 tool_use 块，工具定义还要带上。
+            last = turn == max_turns
             response = client.messages.create(
                 model=MODEL,
                 max_tokens=16_000,
-                system=system,
+                system=(system + LAST_TURN_NOTE) if last else system,
                 tools=TOOLS,
+                tool_choice={"type": "none"} if last else {"type": "auto"},
                 messages=messages,
                 output_config={"effort": "medium"},
             )
             used_tokens += response.usage.input_tokens + response.usage.output_tokens
+            turns.append(
+                {
+                    "turn": turn,
+                    "stop_reason": response.stop_reason,
+                    "usage": response.usage,
+                }
+            )
             print(
                 f"[turn {turn}] stop_reason={response.stop_reason} "
                 f"in={response.usage.input_tokens} out={response.usage.output_tokens} total={used_tokens}",
@@ -154,11 +172,18 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
 
             if response.stop_reason != "tool_use":
                 stop = response.stop_reason
+                # 最后一轮是被强制收尾的：模型说完了，但任务可能没做完，记成 max_turns 便于复盘
+                if last and stop == "end_turn":
+                    stop = "max_turns"
                 if stop == "refusal" and response.stop_details:
                     print(f"refusal: {response.stop_details.category}", file=sys.stderr)
                 break
             if used_tokens >= token_budget:
                 stop = "token_budget"
+                break
+            if last:
+                # 保险：tool_choice 为 none 时不应再出现 tool_use；万一出现，也不执行这些没机会被看到的调用
+                stop = "max_turns"
                 break
 
             tool_uses = [b for b in response.content if b.type == "tool_use"]
@@ -167,8 +192,15 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
             messages.append({"role": "user", "content": run_tools(tool_uses, workdir, auto_approve)})
     finally:
         if transcript:
+            record = {
+                "model": MODEL,
+                "stop": stop,
+                "total_tokens": used_tokens,
+                "turns": turns,
+                "messages": messages,
+            }
             transcript.write_text(
-                json.dumps(messages, ensure_ascii=False, indent=2, default=lambda o: o.to_dict()), encoding="utf-8"
+                json.dumps(record, ensure_ascii=False, indent=2, default=lambda o: o.to_dict()), encoding="utf-8"
             )
 
     final = messages[-1]
@@ -185,7 +217,7 @@ def main():
     parser.add_argument("--max-turns", type=int, default=10)
     parser.add_argument("--token-budget", type=int, default=200_000, help="累计 input+output token 上限")
     parser.add_argument("--yes", action="store_true", help="run_python 不再逐次确认（没有沙箱，慎用）")
-    parser.add_argument("--transcript", type=Path, help="把完整 messages 写成 JSON，便于复盘")
+    parser.add_argument("--transcript", type=Path, help="把每轮用量、停止原因和完整 messages 写成 JSON，便于复盘")
     args = parser.parse_args()
 
     text, stop, turns, tokens = agent_loop(

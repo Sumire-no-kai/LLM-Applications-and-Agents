@@ -35,8 +35,10 @@ API 是无状态的，每一轮都要把完整历史重新发一遍。这意味�
 
 ```python
 for turn in range(1, max_turns + 1):
+    last = turn == max_turns       # 最后一轮禁用工具，让模型给出阶段性答复
     response = client.messages.create(
-        model=MODEL, max_tokens=16_000, system=system, tools=TOOLS, messages=messages, ...
+        model=MODEL, max_tokens=16_000, system=..., tools=TOOLS,
+        tool_choice={"type": "none"} if last else {"type": "auto"}, messages=messages, ...
     )
     used_tokens += response.usage.input_tokens + response.usage.output_tokens
     messages.append({"role": "assistant", "content": response.content})
@@ -62,7 +64,7 @@ for turn in range(1, max_turns + 1):
 | 停止原因 | 谁决定 | 处理 |
 |---|---|---|
 | `end_turn` | 模型 | 正常结束，最后一条 assistant 消息的文本就是答案 |
-| `max_turns` | harness | 防止死循环：模型反复调用工具却始终不收尾 |
+| `max_turns` | harness | 防止死循环：模型反复调用工具却始终不收尾。最后一轮禁用工具，让模型根据已有信息给出阶段性答复 |
 | `token_budget` | harness | 累计 input + output token 超过上限就停，防止成本失控 |
 | `max_tokens` | API | 单次输出被截断。如果最后一块是不完整的 `tool_use`，官方建议调大 `max_tokens` 重试；我目前只是停下来 |
 | `refusal` | 模型 / 安全分类器 | 拒答，`stop_details.category` 给出类别 |
@@ -72,7 +74,9 @@ for turn in range(1, max_turns + 1):
 
 两种 harness 叫停的时机不一样（实验 5 跑出来才发现我原先写错了）：
 
-- **`max_turns`**：检查放在循环条件上，最后一轮的工具**已经执行**、结果也追加进了历史，只是没有下一轮让模型去看。工具白跑了，用户也拿不到答案。
+- **`max_turns`**：原来检查放在循环条件上，最后一轮的工具**已经执行**、结果也追加进了历史，只是没有下一轮让模型去看。工具白跑了，用户也拿不到答案。
+  2026-11-30 改成了：发请求之前就判断这是不是最后一轮。最后一轮的请求加上 `tool_choice={"type": "none"}`，并在 system 后面加一句「这是最后一轮，工具已禁用，根据已有信息回答，并说明还缺什么」。模型只能回答文字，用户总能拿到一个阶段性答复，停止原因记成 `max_turns`。万一模型在最后一轮还是返回了 `tool_use`，也不执行，直接停。另外两种做法我也想过：最后一轮发现模型还想调工具就直接停、不执行；或者停下来问用户要不要再给几轮。第一种我先试过，见实验 5。
+  改 system 有一个代价：前缀变了，最后一轮用不上 prompt cache。本篇没开缓存，所以不受影响。
 - **`token_budget`**：检查放在执行工具之前，所以最后一条 assistant 消息里的 `tool_use` 没有对应的 `tool_result`。如果以后想「续跑」，要先给这些调用补上结果，否则下一次请求会被 API 拒绝。
 
 ### 继续还是停：不只看 `tool_use`
@@ -146,6 +150,15 @@ except ToolError as e:
 - 工具层：直接构造 `tool_use` 块调用 `run_tools`。正常读取、路径越界、文件不存在、脚本报错、未知工具名、缺参数、脚本超时（30 秒）、用户拒绝，都返回了预期的 `is_error` 结果；结果顺序与调用顺序一致。
 - 控制流：用一个假的 client 按剧本返回消息。正常结束、`max_turns`、`token_budget`、`max_tokens` 四种停止方式都按预期退出；`--transcript` 写出的 JSON 可以正常解析。
 
+当时的测试代码没有放进仓库。2026-11-30 改完 `max_turns` 和 transcript 之后，补了一份可以复现的 [test_agent_loop.py](test_agent_loop.py)，同样用假的 client，14 项检查都通过：
+
+- 最后一轮的请求带 `tool_choice: none` 和那句提示，前面的轮次不带；
+- 最后一轮能看到上一轮的工具结果，答案正常返回，停止原因记成 `max_turns`；
+- 没到上限就说完了，仍然记成 `end_turn`；
+- 最后一轮万一返回了 `tool_use`，也不执行；
+- `--max-turns 1` 和 `0` 这两个边界；
+- `token_budget` 照常生效，transcript 里每轮的停止原因和用量都对。
+
 ## 实验记录
 
 2026-10-16，模型 `claude-haiku-5-5`，effort `medium`，`--yes` 自动批准。示例数据在 [workspace/](workspace/)。**每个实验只跑了一次**，模型行为有随机性，下面是这一次看到的现象，不是规律。
@@ -201,6 +214,8 @@ except ToolError as e:
 
 一个记录上的漏洞：4b 运行时终端被关掉了，第 3 轮的 token 数没看到。transcript 只存了 messages，没有存每轮的 usage，所以事后也补不回来。以后 transcript 应该把每轮的 `usage` 和 `stop_reason` 一起记下来。
 
+2026-11-30 已经改了：`--transcript` 写出的 JSON 现在是一个字典，`turns` 里记着每轮的 `stop_reason` 和完整的 `usage`，另外还有 `model`、最终的 `stop`、`total_tokens` 和完整的 `messages`。这一节的实验都是改之前跑的，留下的 transcript 还是旧格式，只有一个 messages 列表。
+
 ### 5. 触发 max_turns
 
 - 模型第 1 轮用 `run_python` 列目录，第 2 轮一次性并行读了 3 个文件，然后被截停。
@@ -208,12 +223,21 @@ except ToolError as e:
 
 这暴露了两个问题：一是我原先对停止时机的描述写错了（已在「停止条件」一节改正）；二是 `max_turns` 的处理方式本身不好。更合理的做法可能是：到达上限前的最后一轮不再执行工具，而是让模型基于已有信息给出一个阶段性答复。
 
+**2026-11-30 重跑。** 我先试了一种简单的修法：最后一轮发现模型还想调工具，就直接停、不执行。用同样的任务和 `--max-turns 2` 重跑：
+
+| 轮 | `stop_reason` | 模型请求了什么 | input / output token |
+|---|---|---|---|
+| 1 | `tool_use` | `run_python` 列目录（执行了） | 691 / 178 |
+| 2 | `tool_use` | 同时读 `spring.md`、`fall.md`、`scores.csv`（没有执行） | 916 / 145 |
+
+模型走的步骤和 10-16 那次一模一样。工具不再白跑，但最终答案仍然是空的，最后一条 assistant 消息里的 3 个 `tool_use` 也没有对应的 `tool_result`。所以最后改成了上面「停止条件」一节说的做法：最后一轮禁用工具，让模型先给出阶段性答复。改完之后的实际运行结果待补。
+
 ## 开放问题
 
 - 预算现在按 token 数算。按美元算需要按模型价格换算，而且有 prompt cache 时，缓存命中部分的价格不同，怎么算才准？
 - `max_tokens` 截断了一个 `tool_use` 时，是自动调大重试，还是交给上层决定？
 - 输入 token 每轮都在涨。什么时候该开始清理旧的工具结果？这是第 3 阶段的内容。
-- 达到 `max_turns` 时，是直接停、最后一轮禁用工具让模型总结，还是问用户要不要继续？Claude Code 这类真实 harness 是怎么做的？
+- 达到 `max_turns` 时，是直接停、最后一轮禁用工具让模型总结，还是问用户要不要继续？我选了最后一轮禁用工具（2026-11-30）。Claude Code 这类真实 harness 是怎么做的，还没查。
 - 如果错误信息只写 `declined`、不给下一步建议，模型被拒绝后会怎么做？这能把「模型自己的倾向」和「我的提示词的作用」分开。
 - 实验都只跑了一次。并行调用、按错误提示纠正、拒绝绕过限制，这些行为有多稳定？要回答这个问题，需要每个实验重复多次，这就是路线图 [10.1](../../ROADMAP.md#101-agent-evals) 里 pass@k 和 pass^k 要量的东西。
 
