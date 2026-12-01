@@ -2,6 +2,8 @@
 
 对应[路线图 2.3 管理上下文的手段](../../ROADMAP.md#23-管理上下文的手段)。前面[手写 agent loop](../01-agent-loop/README.md)时，模型每轮都可能拿到更长的历史。这一篇接着回答三个问题。什么时候该缩短历史？哪些内容可以先清理？怎么知道模型在缩短后还记得任务？
 
+本文的 Wippen 代码和实测记录以阶段 1 的 `harness-note-02` 为准。[Wippen 阶段 1](https://github.com/Sumire-no-kai/Wippen/tree/harness-note-02)
+
 ## 从修一个 bug 开始
 
 假设我让 agent 修 `fetch_score(name)` 的重试逻辑。我在开头说了两条约束，公开函数签名保持原样，找不到名字仍返回 `None`。Agent 先读调用方测试，再看旧文档，然后翻了十页代码。到了准备给补丁的那一轮，它真正要用的是下面这些。
@@ -59,13 +61,13 @@ JSONL 保存已经发生过的事情，例如读过的原文和实际调用的�
 ### Anthropic Messages
 
 - **清理旧工具结果**可用服务端的 `clear_tool_uses_20250919`。服务端从旧到新清理结果，以占位文本代替正文。可以配置保留近期调用和最低清理量，避免每次只清掉一点却付出缓存失效开销。第一版优先保留工具调用参数，方便模型看到原路径。[Anthropic context editing](https://platform.claude.com/docs/en/build-with-claude/context-editing)
-- **自动压缩**支持按输入 token 阈值触发。服务返回 `compaction` 块，后续请求按文档带上它。这个 beta 的触发下限是 50,000 个 token。把 Wippen 的本地窗口调小，改变的是本地准入条件。服务端是否压缩要看返回块。[Anthropic threshold compaction](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold)
+- **服务端按阈值压缩**支持在生成请求内按输入 token 触发。服务返回 `compaction` 块，后续请求按文档带上它。这个 beta 的触发下限是 50,000 个 token。Wippen 的 `--compact-at` 由内核判断，达到条件时调用下述按需接口。[Anthropic threshold compaction](https://platform.claude.com/docs/en/build-with-claude/compaction-threshold)
 - **按需压缩**用 `compact-2026-09-04` beta 和 `compaction: {"type": "summarize"}`，带上相同的 system 和工具定义。摘要请求和 `context_management` 分开发。Wippen 只发送较早的历史，随后把带签名的摘要和最近一批完整调用及结果原样传回。续接生成还可以开启工具结果清理。摘要用量从 `usage.iterations` 取。[Anthropic on-demand compaction](https://platform.claude.com/docs/en/build-with-claude/compaction-on-demand) · [Anthropic 保留近期轮次](https://platform.claude.com/docs/en/build-with-claude/compaction-keep-recent-turns)
 
 ### OpenAI Responses
 
 - **手动压缩**可以调用 `/responses/compact`。发送仍能放入模型窗口的旧输入，取回新的输入窗口，其中可以包含加密压缩项和保留项。后续把返回窗口作为整体传回。[OpenAI compaction](https://developers.openai.com/api/docs/guides/compaction)
-- **自动压缩**通过 Responses 的 `context_management` 阈值开启。延续现有 `store: false` 的模式时，把服务返回项按原次序接入本地历史，再按此模式的文档规则处理压缩点之前的输入。独立压缩端点和内联压缩有各自的续接规则。[OpenAI compaction](https://developers.openai.com/api/docs/guides/compaction)
+- **服务端内联压缩**通过 Responses 的 `context_management` 阈值开启。延续 `store: false` 的模式时，把服务返回项按原次序接入本地历史，再按此模式的文档规则处理压缩点之前的输入。Wippen 的 `--compact-at` 由内核判断，达到条件时调用 `/responses/compact`。[OpenAI compaction](https://developers.openai.com/api/docs/guides/compaction)
 - **旧工具结果**先走现有的分页和限长。发送过的历史保留原样，直至发生协议支持的上下文转换。客户端直接把旧 `function_call_output` 字符串换掉，会改动后续 reasoning 所依赖的前缀。[OpenAI keep the prefix unchanged](https://developers.openai.com/api/docs/guides/keep-prefix-unchanged)
 
 OpenCode 的文档描述了一个可以对照学习的做法。用摘要概括较早内容，同时保留一段近期原文。Wippen 在 Anthropic 侧保留一个完整工具批次，Responses 则沿用 API 返回的窗口。关键约束是否留住，要看续接证据和任务验收。[OpenCode compaction](https://opencode.ai/docs/compaction/)
@@ -95,7 +97,7 @@ Prompt cache 复用前缀的模型计算。调用仍携带它自己的逻辑上�
 | 手动压缩后，第三轮输入 | 13,570 → 9,694 token | 4,081 → 1,419 token |
 | 手动压缩后，整次任务累计用量 | 34,665 → 44,570 token | 8,135 → 9,574 token |
 
-Anthropic 单独清理旧结果时，第三轮输入由 13,570 降到 11,610。另一次双协议测试用独立用例判定压缩后给出的补丁，两家都通过了函数签名和五个行为检查。复查时也验证了 Anthropic 续接中可以再次清掉旧结果。压缩时刚保留的结果，几轮之后也可能变旧，模型遇到需要原文的任务仍要回读。新日志把计数、重计数和压缩的 API 耗时单列，便于估算本地成本。这些结果足以确认流程可用，样本量还不足以估计长期成本和正确率。[Wippen 代码与实测记录](https://github.com/Sumire-no-kai/Wippen/blob/57a3f3a05387251fcafb4117f1fb74a81cc83eff/docs/core-walkthrough.md#压缩清理和缓存实测)
+Anthropic 单独清理旧结果时，第三轮输入由 13,570 降到 11,610。另一次双协议测试用独立用例判定压缩后给出的补丁，两家都通过了函数签名和五个行为检查。复查时也验证了 Anthropic 续接中可以再次清掉旧结果。压缩时刚保留的结果，几轮之后也可能变旧，模型遇到需要原文的任务仍要回读。新日志把计数、重计数和压缩的 API 耗时单列，便于估算本地成本。这些结果足以确认流程可用，样本量还不足以估计长期成本和正确率。[Wippen 代码与实测记录](https://github.com/Sumire-no-kai/Wippen/blob/harness-note-02/docs/core-walkthrough.md#压缩清理和缓存实测)
 
 ## 离线实验：结构缩短了多少
 
