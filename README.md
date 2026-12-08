@@ -17,6 +17,12 @@ This repository collects what I learn about building applications on large langu
 
 笔记按主题放在对应目录下，每个目录的 README 列出这个主题的笔记。
 
+## Harness project / 实践项目
+
+我把 Harness 笔记里学到的组件逐步做进 Wippen，一个用 Python 写的终端 coding agent。入口见 [官网](https://wippen.sumirenokai.com/) 和 [GitHub 仓库](https://github.com/Sumire-no-kai/Wippen)。
+
+截至 2026-12-08，Wippen 已完成第三阶段的安全机制验收，正在做第四阶段的会话状态和可靠性。已发布的 [0.1.0b5](https://pypi.org/project/wippen/0.1.0b5/) 包含跨会话记忆、文件检查点和交互式 `/rewind`、`/branch`。第五阶段已接入 Harbor，正在准备 Terminal-Bench 4.1 的对照评测。详见 [Wippen 开发计划](https://github.com/Sumire-no-kai/Wippen/blob/master/docs/plan.md#stages-and-milestones)。
+
 ## Language / 语言
 
 The study notes are written primarily in Chinese.
