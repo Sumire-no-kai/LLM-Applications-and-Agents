@@ -145,6 +145,23 @@ class AgentLoopTests(unittest.TestCase):
                 agent.main()
             self.assertEqual(loop.call_args.args[1], (agent.HERE / "workspace").resolve())
 
+    def test_transcript_cannot_overwrite_the_target_of_a_linked_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            config = root / "settings"
+            config.write_text("test marker", encoding="utf-8")
+            (root / ".env").symlink_to(config)
+            alias = root / "alias"
+            alias.hardlink_to(config)
+            with patch("tool_io.ENV_FILE", root / ".env"):
+                for path in (config, alias):
+                    with self.subTest(path=path.name), self.assertRaises(ValueError):
+                        agent.agent_loop("task", root, 0, 0, False, path)
+                # 入口检查通过后，目标也可能变成配置文件。保存时须重新检查。
+                with self.assertRaises(ValueError):
+                    agent.save_transcript(config, {"stop": "end_turn"})
+            self.assertEqual(config.read_text(encoding="utf-8"), "test marker")
+
     def test_transcript_failure_preserves_previous_file_and_primary_error(self):
         with tempfile.TemporaryDirectory() as d, patch.object(agent.anthropic, "Anthropic") as client:
             root = Path(d)

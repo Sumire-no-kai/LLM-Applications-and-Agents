@@ -16,7 +16,7 @@ from pathlib import Path
 import anthropic
 from dotenv import load_dotenv
 
-from tool_io import ENV_FILE, MAX_OUTPUT_CHARS, ToolError, read_file, run_python
+from tool_io import ENV_FILE, MAX_OUTPUT_CHARS, ToolError, is_env_file, read_file, run_python
 
 MODEL = "claude-haiku-5-5"  # 学习用，选最便宜的当前一代模型
 HERE = Path(__file__).resolve().parent
@@ -96,6 +96,15 @@ def run_tools(blocks: list, workdir: Path, auto_approve: bool) -> list[dict]:
     return results
 
 
+def check_transcript_path(path: Path) -> None:
+    if not path.parent.is_dir():
+        raise FileNotFoundError(f"Transcript directory not found: {path.parent}")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("Choose a regular file for the transcript.")
+    if is_env_file(path):
+        raise ValueError("Choose a transcript path separate from the environment file.")
+
+
 def save_transcript(path: Path, record: dict) -> None:
     """同目录的私有临时文件写完再替换，出错时保留上一份记录。"""
     temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
@@ -103,6 +112,7 @@ def save_transcript(path: Path, record: dict) -> None:
     try:
         with temp:
             json.dump(record, temp, ensure_ascii=False, indent=2, default=lambda o: o.to_dict())
+        check_transcript_path(path)  # 运行工具期间，目标文件和配置链接都可能变化。
         pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)
@@ -112,12 +122,7 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
     if token_budget < 0:
         raise ValueError("Token budget must be non-negative.")
     if transcript:
-        if not transcript.parent.is_dir():
-            raise FileNotFoundError(f"Transcript directory not found: {transcript.parent}")
-        if transcript.is_symlink() or (transcript.exists() and not transcript.is_file()):
-            raise ValueError("Choose a regular file for the transcript.")
-        if transcript.name.lower() == ".env":
-            raise ValueError("Choose a transcript path separate from the environment file.")
+        check_transcript_path(transcript)
     system = (
         f"You are a careful assistant working in the directory {workdir}. "
         "Use the tools to inspect files and run Python when that helps; answer concisely once you are done."
