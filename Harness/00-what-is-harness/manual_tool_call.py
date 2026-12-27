@@ -13,10 +13,6 @@ from pathlib import Path
 import anthropic
 from dotenv import load_dotenv
 
-# 仓库根目录的 .env 在本文件往上两级；写明路径，从任何工作目录运行都能读到 ANTHROPIC_API_KEY
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-
-client = anthropic.Anthropic()
 MODEL = "claude-haiku-5-5"
 HERE = Path(__file__).resolve().parent  # 本文件所在的文件夹，scores.csv 就在这里
 
@@ -49,6 +45,8 @@ def show(response):
 
 
 def main():
+    load_dotenv(HERE.parents[1] / ".env")
+    client = anthropic.Anthropic()
     messages = [{"role": "user", "content": QUESTION}]
 
     print("===== 第 1 次调用：带上工具定义 =====")
@@ -60,15 +58,22 @@ def main():
     )
     show(response)
 
-    tool_use = next((block for block in response.content if block.type == "tool_use"), None)
-    if tool_use is None:
-        print("模型没有调用工具，直接结束了。")
+    calls = [block for block in response.content if block.type == "tool_use"]
+    if response.stop_reason != "tool_use" or len(calls) != 1:
+        print("练习 C 只执行一次完整的工具调用，到这里结束。")
+        return
+    tool_use = calls[0]
+    if tool_use.name != "read_file" or tool_use.input != {"path": "scores.csv"}:
+        print("练习 C 只允许 read_file 读取 scores.csv。")
         return
 
     print("===== 你来当 harness：执行模型请求的工具 =====")
-    path = tool_use.input["path"]
-    file_text = (HERE / path).read_text(encoding="utf-8")
-    print(f"读取 {path} 的内容：\n{file_text}")
+    sample = HERE / "scores.csv"
+    if sample.is_symlink() or not sample.is_file():
+        print("请把原始 scores.csv 样例放在脚本旁边。")
+        return
+    file_text = sample.read_text(encoding="utf-8")
+    print(f"读取 {sample.name} 的内容：\n{file_text}")
 
     print("===== 第 2 次调用：把工具结果发回去 =====")
     # assistant 消息原样放回 response.content（保留 thinking 和 tool_use 块）

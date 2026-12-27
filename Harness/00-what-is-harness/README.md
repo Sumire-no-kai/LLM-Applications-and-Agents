@@ -207,11 +207,11 @@ print(df["score"].mean())
 
 ### 练习 C：亲手执行一次工具调用
 
-**工具定义和实现都是我写的。** 脚本开头的 `TOOLS` 定义了 `read_file` 的名字、用途和参数规则。这里的 `input_schema` 要求提供一个字符串 `path`。这份定义随 `tools=TOOLS` 发给模型。 [工具定义](manual_tool_call.py#L23-L34)
+**工具定义和实现都是我写的。** 脚本开头的 `TOOLS` 定义了 `read_file` 的名字、用途和参数规则。这里的 `input_schema` 要求提供一个字符串 `path`。这份定义随 `tools=TOOLS` 发给模型。 [工具定义](manual_tool_call.py#L19-L30)
 
-**中间的读文件代码就是这个工具的实现。** 我在 `main()` 里用 `(HERE / path).read_text(encoding="utf-8")` 打开文件，得到这次 `read_file` 调用的结果。练习 C 把这段实现直接写在中间，第 1 篇才把它提取成单独的 `read_file()` 函数。 [练习 C 的实现](manual_tool_call.py#L68-L71) · [第 1 篇的实现](../01-agent-loop/agent.py#L58)
+**中间的读文件代码就是这个工具的实现。** 练习 C 只需要脚本旁的那一张成绩表。我先核对模型请求的工具和参数，再用固定的路径打开样例。到了第 1 篇，要读的文件多了，我才把这一步提取成单独的 `read_file()` 函数。 [练习 C 的实现](manual_tool_call.py#L61-L76) · [第 1 篇的实现](../01-agent-loop/tool_io.py#L51)
 
-**前后两段是 harness 的主要执行逻辑。** 前一段把问题和工具定义发给模型，收到 `tool_use` 后取出它要求的 `path`，交给中间的读文件代码。后一段把读到的内容和这次调用的 ID 包成 `tool_result`，连同原来的工具请求一起加进 `messages`，再调用模型让它继续回答。 [练习 C 的执行流程](manual_tool_call.py#L51-L95)
+**前后两段是 harness 的主要执行逻辑。** 前一段把问题和工具定义发给模型，确认它只请求读取一次 `scores.csv`，再交给中间的读文件代码。后一段把读到的内容和这次调用的 ID 包成 `tool_result`，连同原来的工具请求一起加进 `messages`，再调用模型让它继续回答。 [练习 C 的执行流程](manual_tool_call.py#L47-L100)
 
 `show()` 把响应里的不同内容块打印出来。`text` 块显示回答，`tool_use` 块显示工具名、调用 ID 和参数，其他块只打印类型。这样，我能看出第一次响应里模型到底请求了什么，以及第二次响应里它给了什么答案。
 
@@ -232,6 +232,8 @@ def show(response):
 
 ```python
 def main():
+    load_dotenv(HERE.parents[1] / ".env")
+    client = anthropic.Anthropic()
     messages = [{"role": "user", "content": QUESTION}]
 
     print("===== 第 1 次调用：带上工具定义 =====")
@@ -243,15 +245,22 @@ def main():
     )
     show(response)
 
-    tool_use = next((block for block in response.content if block.type == "tool_use"), None)
-    if tool_use is None:
-        print("模型没有调用工具，直接结束了。")
+    calls = [block for block in response.content if block.type == "tool_use"]
+    if response.stop_reason != "tool_use" or len(calls) != 1:
+        print("练习 C 只执行一次完整的工具调用，到这里结束。")
+        return
+    tool_use = calls[0]
+    if tool_use.name != "read_file" or tool_use.input != {"path": "scores.csv"}:
+        print("练习 C 只允许 read_file 读取 scores.csv。")
         return
 
     print("===== 你来当 harness：执行模型请求的工具 =====")
-    path = tool_use.input["path"]
-    file_text = (HERE / path).read_text(encoding="utf-8")
-    print(f"读取 {path} 的内容：\n{file_text}")
+    sample = HERE / "scores.csv"
+    if sample.is_symlink() or not sample.is_file():
+        print("请把原始 scores.csv 样例放在脚本旁边。")
+        return
+    file_text = sample.read_text(encoding="utf-8")
+    print(f"读取 {sample.name} 的内容：\n{file_text}")
 
     print("===== 第 2 次调用：把工具结果发回去 =====")
     # assistant 消息原样放回 response.content（保留 thinking 和 tool_use 块）
@@ -278,9 +287,11 @@ def main():
     show(response2)
 ```
 
-1. **第一次请求**发出问题和工具定义。如果模型返回了 `tool_use`，代码取出第一条工具请求和其中的 `path`。如果模型直接回答，程序到这里就结束。
-2. **Python 读文件。** `read_text()` 打开本地文件并把内容存进 `file_text`。读完后还需要把这段内容发给模型。这里没有检查路径：如果模型请求 `../../.env`，这段代码会把存 key 的文件读出来，再发给 API。练习里先不管；第 1 篇的 `read_file()` 会先把路径解析成绝对路径，确认它在工作目录里面才读。模型给的参数不能直接信，这是 harness 要替它把关的第一件事。 [第 1 篇的路径检查](../01-agent-loop/agent.py#L58-L61)
+1. **第一次请求**发出问题和工具定义。模型可能直接回答，也可能在生成工具参数时被截断。我只在停止原因为 `tool_use`，且刚好收到一个工具调用时继续。
+2. **Python 读文件。** 一开始我直接拿模型给的路径去读，等于让它决定我电脑上的哪些文件可以发出去。现在我只接受 `read_file` 和 `{"path": "scores.csv"}`，再确认脚本旁的样例是普通文件，拒绝符号链接。第 1 篇的 [路径检查](../01-agent-loop/tool_io.py#L51-L64) 则允许在指定目录里选文件。
 3. **第二次请求**在原问题后追加两条消息。`assistant` 消息保留第一次响应的完整块列表，`user` 消息里的 `tool_result` 带上文件内容。`tool_use_id` 填第一次响应里的工具调用 ID，让结果和那次调用对应起来。**CSV 内容在这一步才进入模型的输入。**
+
+在仓库根目录运行 `.venv/bin/python Harness/00-what-is-harness/test_manual_tool_call.py`，可以用后面保存的响应离线重放这两步，检查发出的两份 JSON 和原记录是否一致。它还会检查截断、多个调用和样例被换成符号链接时，脚本能不能及时停下来。
 
 ### C 实验输出
 
@@ -333,7 +344,7 @@ Python 读完文件后，把第一轮的 `content` 原样放进一条 `assistant
 
 **正常跑到最终答案时，模型调用次数 = 返回工具请求的轮数 + 1。** 如果两次工具请求在同一轮返回，一共调用模型 2 次。如果模型先列目录，看完目录后才在下一轮决定读哪个文件，工具请求占两轮，一共调用模型 3 次。所以 `n + 1` 里的 `n` 数的是有工具请求的轮数。
 
-练习 C 用 `next(...)` 只取第一条请求，第二次响应只打印出来。第 1 篇的 agent loop 会收集这一轮的所有 `tool_use`，把结果一起送回去，再按停止条件决定是否继续。 [第 1 篇的 agent loop](../01-agent-loop/README.md#一次返回多个工具调用)
+练习 C 只演示一次调用。碰到一批请求，我就在读文件之前停下来，免得漏掉其中几个调用的结果。第 1 篇的 agent loop 会收集这一轮的所有 `tool_use`，把结果一起送回去，再按停止条件决定是否继续。 [第 1 篇的 agent loop](../01-agent-loop/README.md#一次返回多个工具调用)
 
 ### 文件内容怎么进入下一轮上下文
 
@@ -406,24 +417,24 @@ Python 读完文件后，把第一轮的 `content` 原样放进一条 `assistant
 | --- | --- |
 | **模型** | 根据问题和工具说明，决定调用 `read_file`，并给出 `path="scores.csv"`。第二次收到 CSV 内容后，计算平均分并生成回答。 |
 | **SDK** | Anthropic 的 Python SDK 提供 `client.messages.create(...)`。我把 `messages` 和 `tools` 交给它，它负责构造并发送 HTTP 请求，再把响应解析成可以用 `response.content` 读取的 Python 对象。 |
-| **工具** | `read_file` 提供读文件的能力。`TOOLS` 里的定义告诉模型工具叫什么、参数怎么填。`main()` 中的 `read_text()` 是实际实现，输入文件路径，返回读到的文本。 |
+| **工具** | `read_file` 提供读文件的能力。`TOOLS` 里的定义告诉模型工具叫什么、参数怎么填。这里真正读成绩表的是 `main()` 中的 `sample.read_text()`。 |
 | **框架** | 框架可以提供流程编排和状态管理等可复用组件。用框架搭建这个例子时，我可以把「请求模型」「读文件」「回传结果」配置成几个步骤，让框架负责在步骤间传递状态。练习 C 的这些步骤是我在 `main()` 里直接串起来的。 |
-| **Harness** | `main()` 里负责组织执行的代码就是这个练习的 harness。它用 SDK 发出第一次请求，检查有没有 `tool_use`，有的话取出参数并执行工具，再把结果连同调用 ID 加进 `messages`，发出第二次请求。 |
+| **Harness** | `main()` 里负责组织执行的代码就是这个练习的 harness。它用 SDK 发出第一次请求，核对工具调用的数量、名称和参数，确认可以读成绩表才执行，再把结果连同调用 ID 加进 `messages`，发出第二次请求。 |
 
-我在这里把 **agent 理解为模型加上 harness 后能够工作的整体**。比如把工具结果从 `messages` 里漏掉，模型就拿不到文件里的分数。决定有哪些工具可用、工具怎么执行、下一轮把哪些内容发回去，都属于 harness 的职责。 [练习 C 的代码](manual_tool_call.py#L51)
+我在这里把 **agent 理解为模型加上 harness 后能够工作的整体**。比如把工具结果从 `messages` 里漏掉，模型就拿不到文件里的分数。决定有哪些工具可用、工具怎么执行、下一轮把哪些内容发回去，都属于 harness 的职责。 [练习 C 的代码](manual_tool_call.py#L47)
 
 ## 3. 组成地图
 
 ### 练习 C 里已经有的组件
 
-我问「`scores.csv` 里平均分是多少？」时，`main()` 在一个函数里承担了 harness 的五项职责。 [练习 C 的代码](manual_tool_call.py#L51)
+我问「`scores.csv` 里平均分是多少？」时，`main()` 在一个函数里承担了 harness 的五项职责。 [练习 C 的代码](manual_tool_call.py#L47)
 
 | 组件 | 在练习 C 里做什么 |
 | --- | --- |
 | **任务输入与模型调用** | 把问题 `QUESTION` 放进第一条 `user` 消息，选好 `MODEL`，带上工具定义和单次输出上限 `max_tokens`，通过 SDK 发出请求。 |
-| **工具定义与执行** | `TOOLS` 让模型知道 `read_file` 接收 `path`。收到 `tool_use` 后，Python 取出路径并读取文件，再给结果标上原来的调用 ID。 |
+| **工具定义与执行** | `TOOLS` 让模型知道 `read_file` 接收 `path`。Python 核对工具名和参数，读取固定的成绩表，再给结果标上调用 ID。 |
 | **上下文** | `messages` 初始只有问题。第一次请求结束后，我把模型的工具请求和 Python 读到的 CSV 文本追加进去，让第二次请求同时带上原问题和分数。 |
-| **执行流程与结束条件** | 第一次响应没有 `tool_use` 就结束。有的话，取第一条工具请求，执行后再调一次模型，通过 `show()` 打印第二次响应的摘要，然后结束。 |
+| **执行流程与结束条件** | 第一次响应只接受一个完整的样例读取请求。读完后再调一次模型，通过 `show()` 打印第二次响应的摘要，然后结束。 |
 | **输出与日志** | `show()` 显示模型的文字回答，也打印工具名、参数、停止原因和 token 用量。从终端就能看到模型哪一轮请求读文件、哪一轮给出答案。 |
 
 ### 同一个任务变复杂以后
@@ -439,7 +450,7 @@ Python 读完文件后，把第一轮的 `content` 原样放进一条 `assistant
 | **会话保存与恢复** | 如果处理到一半退出，把会话和进度存下来，下次能从已完成的步骤继续。恢复时再决定哪些历史要放进当前的 `messages`。 [路线图 9.2](../../ROADMAP.md#92-持久执行与人工介入hitl) |
 | **观测与评测** | 分别记录模型和工具的耗时、调用结果和结束原因。在同一批任务上检查结果，比如成绩表的平均分算得对不对、缺文件时能不能合理结束。 [路线图 M10](../../ROADMAP.md#m10评估与可观测性) |
 
-我在第 1 篇把固定的两次请求改成由模型响应驱动的循环，加上了轮数和 token 上限，也能处理同一轮返回的多个工具请求。 [第 1 篇：手写 agent loop](../01-agent-loop/README.md)
+我在第 1 篇把固定的两次请求改成由模型响应驱动的循环，加上了轮数上限和累计 token 停止阈值，也能处理同一轮返回的多个工具请求。 [第 1 篇：手写 agent loop](../01-agent-loop/README.md)
 
 ## 4. 对照真实的 harness
 
@@ -456,7 +467,7 @@ Python 读完文件后，把第一轮的 `content` 原样放进一条 `assistant
 ### 和第 1 篇对照
 
 - **读到多少内容，由工具决定。** 这份 CSV 很短，整个文本可以放进结果。文件变大后，第 1 篇的 `read_file` 只返回截断后的开头。Claude Code、OpenCode 和 DeepSeek Harness 的文件工具支持指定读哪一段，模型可以根据已有内容决定接下来要不要读下一段。
-- **工具能访问什么，由执行层决定。** 第 1 篇的路径检查写在 `read_file()` 里，`run_python` 不受它限制，默认先问我是否同意，然后以本机进程的权限运行。上面几家把限制放在执行那一层：Codex 用沙箱和审批规则管住命令进程，Claude Code 和 OpenCode 在工具执行前按权限规则检查。 [第 1 篇的路径检查](../01-agent-loop/agent.py#L58) · [第 1 篇：我注意到的一个漏洞](../01-agent-loop/README.md#我注意到的一个漏洞)
+- **工具能访问什么，由执行层决定。** 第 1 篇的路径检查写在 `read_file()` 里，`run_python` 不受它限制，默认先问我是否同意，然后以本机进程的权限运行。上面几家把限制放在执行那一层：Codex 用沙箱和审批规则管住命令进程，Claude Code 和 OpenCode 在工具执行前按权限规则检查。 [第 1 篇的路径检查](../01-agent-loop/tool_io.py#L51) · [第 1 篇：我注意到的一个漏洞](../01-agent-loop/README.md#我注意到的一个漏洞)
 - **来回两步可以变成循环。** 模型发出工具请求，harness 执行，再把结果发回模型。拿到 CSV 后，模型可以回答，也可以继续请求另一个工具。第 1 篇直接往内存里的 `messages` 追加结果。DeepSeek Harness 把工具调用和结果记为会话事件，后续步骤再从日志组装历史。两种实现都能让下一轮模型用上刚读到的分数。
 
 ## 5. 我的回答：介绍一下 harness

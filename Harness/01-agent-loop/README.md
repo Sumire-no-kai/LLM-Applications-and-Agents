@@ -4,7 +4,7 @@
 
 前置知识：[第 0 篇 Harness 是什么，由哪些部分组成](../00-what-is-harness/README.md) 讲了为什么需要循环。
 
-完整代码：[agent.py](agent.py)（Python，Anthropic Messages API，不用任何 agent 框架），示例数据在 [workspace/](workspace/)。这份 loop 也是我的 harness [Wippen](https://github.com/Sumire-no-kai/Wippen) 的起点，复制在它的 [`prototype/`](https://github.com/Sumire-no-kai/Wippen/tree/harness-note-01/prototype) 里（标签 `harness-note-01`）。
+先看 [agent.py](agent.py) 里的循环和调度，再看 [tool_io.py](tool_io.py) 里两个工具的实现。示例数据在 [workspace/](workspace/)。我用 Python 直接调用 Anthropic Messages API，没用 agent 框架。这份 loop 的早期版本也是我的 harness [Wippen](https://github.com/Sumire-no-kai/Wippen) 的起点，保存在它的 [`prototype/`](https://github.com/Sumire-no-kai/Wippen/tree/harness-note-01/prototype) 里（标签 `harness-note-01`）。
 
 运行方法：key 放在仓库根目录的 `.env` 里（照 [.env.example](../../.env.example) 复制一份，`.env` 不会被提交），`agent.py` 启动时会自己读取它。所有笔记共用仓库根目录的虚拟环境：
 
@@ -14,7 +14,9 @@ cd Harness/01-agent-loop
 ../../.venv/bin/python agent.py "scores.csv 里平均分是多少？" --workdir workspace --transcript run.transcript.json
 ```
 
-在 PyCharm 里，把项目解释器设成仓库根目录的 `.venv` 即可直接运行。
+在 PyCharm 里，把项目解释器设成仓库根目录的 `.venv` 即可直接运行。省略 `--workdir` 时，默认读脚本旁的 `workspace/`。要用自己启动命令时所在的目录，可以明确传 `--workdir .`。目录里的材料可能会发给模型，最好单独准备一个只放练习数据的目录。
+
+终端里的工具日志只显示工具名、调用 ID、结果长度和错误标记。逐次确认时还会显示要执行的 Python 代码和所在目录。需要复盘再加 `--transcript`，里面有完整消息和工具结果。同名记录会被替换，想保留多次实验就换文件名。仓库忽略的是 `*.transcript.json`。
 
 ## 问题
 
@@ -65,7 +67,7 @@ for turn in range(1, max_turns + 1):
 |---|---|---|
 | `end_turn` | 模型 | 正常结束，最后一条 assistant 消息的文本就是答案 |
 | `max_turns` | harness | 防止死循环：模型反复调用工具却始终不收尾。最后一轮禁用工具，让模型根据已有信息给出阶段性答复 |
-| `token_budget` | harness | 累计 input + output token 超过上限就停，防止成本失控 |
+| `token_budget` | harness | 预算为 0 时不发请求。每轮收到响应后累计 input + output，达到阈值就不再执行工具或发下一轮请求 |
 | `max_tokens` | API | 单次输出被截断。如果最后一块是不完整的 `tool_use`，官方建议调大 `max_tokens` 重试；我目前只是停下来 |
 | `refusal` | 模型 / 安全分类器 | 拒答，`stop_details.category` 给出类别 |
 | `model_context_window_exceeded` | API | 上下文满了 |
@@ -77,7 +79,7 @@ for turn in range(1, max_turns + 1):
 - **`max_turns`**：原来检查放在循环条件上，最后一轮的工具**已经执行**、结果也追加进了历史，只是没有下一轮让模型去看。工具白跑了，用户也拿不到答案。
   2026-11-30 改成了：发请求之前就判断这是不是最后一轮。最后一轮的请求加上 `tool_choice={"type": "none"}`，并在 `messages` 末尾追加一条 `role: "system"` 消息：「这是最后一轮，工具已禁用，根据已有信息回答，并说明还缺什么」。模型只能回答文字，这就是在请它给出一个阶段性答复，停止原因记成 `max_turns`。不过这不保证一定有正文：最后一轮如果碰到 `max_tokens` 截断或者 `refusal`，还是可能没有能显示的回答，这时停止原因会照实记成那两种。万一模型在最后一轮还是返回了 `tool_use`，也不执行，直接停。另外两种做法我也想过：最后一轮发现模型还想调工具就直接停、不执行；或者停下来问用户要不要再给几轮。第一种我先试过，见实验 5。
   我第一版是把这句话直接接在顶层的 `system` 后面，用真实模型一跑，第 2 轮就报了 400：「Invalid `signature` in `thinking` block. The block is bound to a different conversation……The `system` prompt differs from the one this block was created with.」Haiku 5.5 回传的 `thinking` 块绑定在生成它时的前缀上，也就是 `system`、`tools` 和之前的 `messages`；我改了 `system`，第 1 轮的思考块就对不上了。`tool_choice` 不在核对的范围里，所以关工具只靠它没问题。官方的做法是：对话中途要补充指令，就往 `messages` 末尾追加一条 `role: "system"` 消息，不去改已经发过的内容。这样已经发过的历史一个字没动，之前的思考块还能用。缓存是另一回事：最后一轮把 `tool_choice` 从 `auto` 换成了 `none`，按缓存文档，这会让 `messages` 部分的缓存失效，`system` 和 `tools` 部分不受影响。本篇没开缓存，所以没有影响。 [Mid-conversation system messages](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages) · [缓存失效规则](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#what-invalidates-the-cache)（2026-11-30 查阅）离线测试发现不了这个问题，因为假的 client 不检查签名。 [Mid-conversation system messages 与 preserved thinking 的规则见 Anthropic 文档（2026-11-30 查阅）](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking)
-- **`token_budget`**：检查放在执行工具之前，所以最后一条 assistant 消息里的 `tool_use` 没有对应的 `tool_result`。如果以后想「续跑」，要先给这些调用补上结果，否则下一次请求会被 API 拒绝。
+- **`token_budget`** 在收到响应后才知道这一轮花了多少，最后一次请求可能超过剩余预算。如果这次已经给出了答案，我保留答案和原来的停止原因。如果模型还要求调用工具，就在执行前停下，记成 `token_budget`。这时最后一条 assistant 消息里的 `tool_use` 没有对应的 `tool_result`，以后想续跑就要先补齐结果。
 
 ### 继续还是停：不只看 `tool_use`
 
@@ -105,7 +107,7 @@ for turn in range(1, max_turns + 1):
 
 ## 工具出错怎么办：以 is_error 回传
 
-工具出错时，不应该让整个 loop 抛异常退出，而应该把错误写成 `tool_result`，加上 `is_error: true` 交给模型，让它自己决定下一步。代码里所有失败都走同一条路：
+工具出错时，我把能预期到的失败写成 `tool_result`，加上 `is_error: true` 交给模型，让它自己决定下一步。
 
 ```python
 try:
@@ -120,10 +122,10 @@ except ToolError as e:
 
 - 路径跑出工作目录；
 - 文件不存在、不是 UTF-8；
-- 脚本非零退出、超时；
+- 脚本启动失败、非零退出、超时或输出无法按 UTF-8 解码。最后这一种尤其要说清楚，脚本可能已经改过文件，重试前得先看改动。
 - 模型编了一个不存在的工具名；
 - 缺参数。即使 schema 声明了 required，harness 还是要自己再校验一次；
-- **用户拒绝执行**。被拒绝的调用同样要回一个 `tool_result`，不能直接丢掉。
+- **用户拒绝执行**。读取确认时输入流已经关闭，也按没有获得同意处理。两种情况都要给这次调用返回一个结果。
 
 错误信息要写给模型看，说清楚下一步可以怎么做。例如文件不存在时，提示它可以用 `run_python` 列目录，而不是只写一句 `failed`。官方文档也建议这样写，并提到参数无效时，模型通常会修正后重试 2–3 次再放弃。（Handle tool calls，2026-10-16 查证）
 
@@ -131,19 +133,23 @@ except ToolError as e:
 
 模型一次可能返回好几个 `tool_use` 块。API 不规定执行顺序，由 harness 决定：
 
-- 连在一起的 `read_file` 调用用线程池并发执行。
+- 单个调用直接执行。连在一起的多个 `read_file` 调用用线程池并发执行。
 - 遇到 `run_python` 时，先等前面的读取全部完成，再执行这条调用。它执行完之后，后面的读取才能开始。
 - 不管怎么执行，**所有结果都按原顺序放进同一条 user 消息**。官方文档专门提醒：每个结果单独发一条 user 消息，会「教会」模型不再并行调用。（Parallel tool use，2026-10-16 查证）
 
+我还发现，先读完整个文件再截断，发给模型的内容虽短，本地内存照样会涨。现在我只留下前 10,000 个字符，剩下的分块读完，这样既能告诉模型省略了多少个字符，也能发现文件尾部的编码错误。脚本的标准输出和标准错误要同时读，否则一个管道写满，另一个管道可能一直等不到结束。最后再按原顺序拼上退出码、标准输出和标准错误，对合并后的结果截断一次。
+
 ## 我注意到的一个漏洞
 
-`read_file` 做了路径检查，不允许读工作目录以外的文件。但 `run_python` 可以执行任意代码，`open('/etc/passwd')` 一行就绕过去了。
+`read_file` 会检查解析后的路径是否在工作目录里，还会拒绝读取 `.env` 和指向项目配置的其他文件名。`run_python` 则按当前用户的权限执行。我只给子进程传必要的环境变量，并关掉它的标准输入，但脚本照样能通过文件系统打开我能读的文件。
 
 实验 3b 里，模型被 `read_file` 拒绝后**没有**去用 `run_python` 绕，而是说「这会绕过当前的限制，需要你明确同意」，停下来问人。但这只是一次运行里模型自己的选择，换个任务、换个模型、或者被注入了指令，就不一定了。harness 不能把安全寄托在模型「愿意守规矩」上。
 
 所以「在某个工具里加检查」不是真正的权限边界。权限要落在执行层：沙箱限制进程能读写什么，或者在调用前由确定性的规则拦截。这正是路线图第 5 阶段（[hooks](../../ROADMAP.md#51-hooks)、[沙箱](../../ROADMAP.md#61-概念与动机)、[权限](../../ROADMAP.md#71-权限模式与审批)）要解决的问题。在那之前，`run_python` 默认每次都要人工确认，`--yes` 才跳过。
 
 ## 不调用模型的测试
+
+在仓库根目录运行 `.venv/bin/python -m unittest discover -s Harness/01-agent-loop`。现在的 [循环测试](test_agent_loop.py) 用假客户端验证停止条件和记录，[工具测试](test_tool_io.py) 用临时目录验证读取范围、拒绝、超时和大输出。比如一批调用里先改文件，再碰到脚本输出无法解码，最后那次读取仍然要看到改动，复盘记录里也要有每个调用的结果。
 
 2026-10-16，在本机（Python 3.13.5，`anthropic` 1.15.0）上：
 
@@ -264,9 +270,10 @@ except ToolError as e:
 messages = [user(任务)]
 turns = []
 used_tokens = 0
-stop = "max_turns"（若 max_turns <= 0）否则 "error"
+stop = "error"
 
 try:
+    如果没有可用轮次或预算为零，记下对应的停止原因，直接返回
     for turn in 1 .. max_turns:
         is_last = (turn == max_turns)
         if is_last:
@@ -292,7 +299,7 @@ try:
             stop = "max_turns" if (is_last and response.stop_reason == "end_turn") else response.stop_reason
             break
 
-        # 出口 2：累计 token 超预算，在执行工具前截停
+        # 出口 2：累计 token 达到预算，在执行工具前截停
         if used_tokens >= token_budget:
             stop = "token_budget"
             break
@@ -327,7 +334,7 @@ loop 的继续条件是「模型还想调工具就接着跑」，停不停实际
 后果会滚雪球：每轮都要重发全部历史，累计的 input token 大致按轮数的平方往上涨；重复的报错把有用的上下文挤掉，模型越跑越糊涂；有副作用的操作还可能把原本好的代码越改越坏。所以要在代码里防住：
 
 1. **轮数上限（`max_turns`）。** 到点就结束。像本篇改完之后那样，最后一轮用 `tool_choice: {"type": "none"}` 关掉工具，让模型说清做完了什么、还缺什么，而不是白跑一轮工具、最后吐个空结果。
-2. **预算上限（`token_budget`，以后按费用）。** 每轮累加 `input_tokens + output_tokens`，超了就在执行下一批工具前叫停。开了 prompt cache 以后，要按输入、输出和缓存命中各自的单价折算成钱。
+2. **预算（`token_budget`，以后按费用）。** 每轮累加 `input_tokens + output_tokens`，达到阈值就在执行下一批工具前叫停。要在发请求前就把费用限制住，还得提前算好这次输入要用多少，给输出留多少。开了 prompt cache 以后，要按输入、输出和缓存命中各自的单价折算成钱。
 3. **单次调用和单个工具的上限。** 请求带 `max_tokens`；工具设超时（`run_python` 30 秒）和输出截断（超过 10,000 字符截断），防止一个脚本卡死程序，或者一次读进几兆日志把下一轮撑爆。
 4. **错误信息给出下一步。** 出错不让循环崩溃，用 `is_error: true` 把原因和建议回给模型，比如文件不存在时告诉它可以列目录，让它尽快换路子。以后还可以加退避重试和熔断：同样的失败连续出现就停。
 5. **管好上下文。** 保持已发内容稳定以命中 prompt cache，清理旧的工具结果，必要时压缩历史。这是后面上下文工程的内容。

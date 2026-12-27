@@ -1,2 +1,4 @@
 anthropic==1.15.0
+# anthropic 的传递依赖，1.45.2 修复了 CVE-2026-126360。
+opentelemetry-api==1.45.2
 python-dotenv==1.2.4
