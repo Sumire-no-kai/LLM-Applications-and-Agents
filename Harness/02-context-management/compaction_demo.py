@@ -57,9 +57,11 @@ def completed_calls(history: list[dict]) -> dict[str, dict]:
 
 
 def views(history: list[dict]) -> dict[str, list[dict]]:
-    """Build three views while retaining the task and most recent tool pair."""
+    """Keep the task and the pair whose result arrived last."""
     calls = completed_calls(history)
-    latest_call_id = next(reversed(calls))
+    if not calls or history[0]["kind"] != "task":
+        raise ValueError("Expected a task and at least one completed tool call")
+    latest_call_id = next(item["id"] for item in reversed(history) if item["kind"] == "result")
     cleared = []
     for item in history:
         if item["kind"] == "result" and item["id"] != latest_call_id:
@@ -87,7 +89,13 @@ def main() -> None:
     recent = original[-2:]
     representations = views(original)
     checkpoint = representations["clear_and_summarize"][1]
-    if checkpoint["evidence"]["path"] != original[1]["path"] or "returning None" not in checkpoint["confirmed"]:
+    # This fixture has one known answer. Check the page and the original text independently.
+    source = {"path": original[1]["path"], "offset": original[1]["offset"]}
+    if (
+        checkpoint["evidence"] != source
+        or not original[2]["text"].startswith("The public function returns None when the name is missing.\n")
+        or checkpoint["confirmed"] != "The caller relies on a missing name returning None."
+    ):
         raise ValueError("The checkpoint lost a fact or its source")
     for name, context in representations.items():
         calls = completed_calls(context)

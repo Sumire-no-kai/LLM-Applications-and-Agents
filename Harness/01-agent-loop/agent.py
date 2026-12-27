@@ -1,4 +1,4 @@
-"""不用框架手写的最小 agent loop：两个工具、轮次与 token 上限、工具错误以 is_error 回传。
+"""不用框架手写的最小 agent loop：两个工具、轮次上限与 token 停止阈值、工具错误以 is_error 回传。
 
 用法（在本文件所在目录，用仓库根目录的 .venv）：
     python agent.py "scores.csv 里平均分是多少？" --workdir workspace
@@ -7,8 +7,8 @@
 
 import argparse
 import json
-import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from itertools import groupby
 from pathlib import Path
@@ -16,9 +16,10 @@ from pathlib import Path
 import anthropic
 from dotenv import load_dotenv
 
-MODEL = "claude-haiku-5-5"  # 学习用，选最便宜的当前一代模型
-MAX_OUTPUT_CHARS = 10_000  # 工具结果截断长度，防止一次读入超大文件撑爆上下文
+from tool_io import ENV_FILE, MAX_OUTPUT_CHARS, ToolError, is_env_file, read_file, run_python
 
+MODEL = "claude-haiku-5-5"  # 学习用，选最便宜的当前一代模型
+HERE = Path(__file__).resolve().parent
 TOOLS = [
     {
         "name": "read_file",
@@ -53,48 +54,8 @@ LAST_TURN_NOTE = (
 )
 
 
-class ToolError(Exception):
-    """工具执行失败。消息会作为 is_error 的 tool_result 回给模型，所以要写清下一步怎么做。"""
-
-
-def truncate(text: str) -> str:
-    if len(text) <= MAX_OUTPUT_CHARS:
-        return text
-    return text[:MAX_OUTPUT_CHARS] + f"\n... [truncated, {len(text) - MAX_OUTPUT_CHARS} more characters]"
-
-
-def read_file(workdir: Path, path: str) -> str:
-    target = (workdir / path).resolve()
-    if not target.is_relative_to(workdir):
-        raise ToolError(f"Path {path!r} is outside the working directory. Use a relative path inside it.")
-    if not target.is_file():
-        raise ToolError(f"File {path!r} does not exist. Use run_python to list files, e.g. os.listdir('.').")
-    try:
-        return truncate(target.read_text(encoding="utf-8"))
-    except UnicodeDecodeError:
-        raise ToolError(f"File {path!r} is not UTF-8 text.") from None
-
-
-def run_python(workdir: Path, code: str, auto_approve: bool) -> str:
-    # 注意：这里没有沙箱。脚本能读写本机任何当前用户可访问的文件，所以默认每次都让人确认。
-    if not auto_approve:
-        print(f"\n--- run_python 将执行 ---\n{code}\n-----------------------", file=sys.stderr)
-        if input("允许执行？[y/N] ").strip().lower() != "y":
-            raise ToolError("The user declined to run this code. Ask what they want instead of retrying it.")
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-c", code], cwd=workdir, capture_output=True, text=True, timeout=30
-        )
-    except subprocess.TimeoutExpired:
-        raise ToolError("Script timed out after 30 seconds. Make it faster or process less data.") from None
-    output = f"exit code: {proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-    if proc.returncode != 0:
-        raise ToolError(truncate(output))
-    return truncate(output)
-
-
 def execute(block, workdir: Path, auto_approve: bool) -> dict:
-    """执行一个 tool_use 块，任何失败都转换成 is_error 的 tool_result，而不是让 loop 崩溃。"""
+    """把参数错误和工具运行时的预期失败转成带 is_error 的 tool_result。"""
     result = {"type": "tool_result", "tool_use_id": block.id}
     try:
         if block.name == "read_file":
@@ -107,12 +68,14 @@ def execute(block, workdir: Path, auto_approve: bool) -> dict:
     except ToolError as e:
         result["content"] = str(e)
         result["is_error"] = True
-    print(f"  <- {block.name}{' [error]' if result.get('is_error') else ''}: {result['content'][:200]!r}", file=sys.stderr)
+    print(f"  <- {block.name!r}{' [error]' if result.get('is_error') else ''}: {len(result['content'])} chars", file=sys.stderr)
     return result
 
 
 def require_str(tool_input: dict, key: str) -> str:
     # schema 合法不等于参数可用，harness 自己再校验一次
+    if not isinstance(tool_input, dict):
+        raise ToolError("Tool input must be a JSON object.")
     value = tool_input.get(key)
     if not isinstance(value, str) or not value:
         raise ToolError(f"Missing or empty string argument {key!r}.")
@@ -121,6 +84,8 @@ def require_str(tool_input: dict, key: str) -> str:
 
 def run_tools(blocks: list, workdir: Path, auto_approve: bool) -> list[dict]:
     """连续的只读调用并发执行，遇到其他调用时串行执行，结果按原顺序返回。"""
+    if len(blocks) == 1:
+        return [execute(blocks[0], workdir, auto_approve)]
     results: list[dict] = []
     with ThreadPoolExecutor() as pool:
         for read_only, group in groupby(blocks, key=lambda block: block.name in READ_ONLY_TOOLS):
@@ -131,8 +96,33 @@ def run_tools(blocks: list, workdir: Path, auto_approve: bool) -> list[dict]:
     return results
 
 
+def check_transcript_path(path: Path) -> None:
+    if not path.parent.is_dir():
+        raise FileNotFoundError(f"Transcript directory not found: {path.parent}")
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("Choose a regular file for the transcript.")
+    if is_env_file(path):
+        raise ValueError("Choose a transcript path separate from the environment file.")
+
+
+def save_transcript(path: Path, record: dict) -> None:
+    """同目录的私有临时文件写完再替换，出错时保留上一份记录。"""
+    temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    pending = Path(temp.name)
+    try:
+        with temp:
+            json.dump(record, temp, ensure_ascii=False, indent=2, default=lambda o: o.to_dict())
+        check_transcript_path(path)  # 运行工具期间，目标文件和配置链接都可能变化。
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto_approve: bool, transcript: Path | None):
-    client = anthropic.Anthropic()  # 从环境变量 ANTHROPIC_API_KEY 等读取凭据
+    if token_budget < 0:
+        raise ValueError("Token budget must be non-negative.")
+    if transcript:
+        check_transcript_path(transcript)
     system = (
         f"You are a careful assistant working in the directory {workdir}. "
         "Use the tools to inspect files and run Python when that helps; answer concisely once you are done."
@@ -140,9 +130,13 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
     messages = [{"role": "user", "content": task}]
     turns = []
     used_tokens = 0
-    stop = "max_turns" if max_turns <= 0 else "error"
+    stop = "error"
     turn = 0
     try:
+        if max_turns <= 0 or token_budget == 0:
+            stop = "max_turns" if max_turns <= 0 else "token_budget"
+            return "", stop, 0, 0
+        client = anthropic.Anthropic()
         for turn in range(1, max_turns + 1):
             # 最后一轮禁用工具，让模型根据已有信息给出阶段性答复，而不是请求一个没机会执行的工具。
             # tools 照常传：历史里已经有 tool_use 块，工具定义还要带上；关工具只靠 tool_choice。
@@ -192,7 +186,7 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
 
             tool_uses = [b for b in response.content if b.type == "tool_use"]
             for b in tool_uses:
-                print(f"  -> {b.name}({json.dumps(b.input, ensure_ascii=False)[:200]})", file=sys.stderr)
+                print(f"  -> {b.name!r} ({b.id!r})", file=sys.stderr)
             messages.append({"role": "user", "content": run_tools(tool_uses, workdir, auto_approve)})
     finally:
         if transcript:
@@ -203,9 +197,12 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
                 "turns": turns,
                 "messages": messages,
             }
-            transcript.write_text(
-                json.dumps(record, ensure_ascii=False, indent=2, default=lambda o: o.to_dict()), encoding="utf-8"
-            )
+            try:
+                save_transcript(transcript, record)
+            except (OSError, TypeError, ValueError) as error:
+                if stop != "error":
+                    raise
+                print(f"Could not save transcript: {error}", file=sys.stderr)
 
     final = messages[-1]
     text = "".join(b.text for b in final["content"] if b.type == "text") if final["role"] == "assistant" else ""
@@ -213,16 +210,19 @@ def agent_loop(task: str, workdir: Path, max_turns: int, token_budget: int, auto
 
 
 def main():
-    # 仓库根目录的 .env 在本文件往上两级；写明路径，从任何工作目录运行都能读到 ANTHROPIC_API_KEY
-    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("task")
-    parser.add_argument("--workdir", type=Path, default=Path.cwd())
+    parser.add_argument("--workdir", type=Path, default=HERE / "workspace", help="允许读取的目录，默认用脚本旁的 workspace")
     parser.add_argument("--max-turns", type=int, default=10)
-    parser.add_argument("--token-budget", type=int, default=200_000, help="累计 input+output token 上限")
+    parser.add_argument("--token-budget", type=int, default=200_000, help="每轮响应后检查累计 input+output，0 表示不发请求")
     parser.add_argument("--yes", action="store_true", help="run_python 不再逐次确认（没有沙箱，慎用）")
-    parser.add_argument("--transcript", type=Path, help="把每轮用量、停止原因和完整 messages 写成 JSON，便于复盘")
+    parser.add_argument("--transcript", type=Path, help="保存完整消息和用量，覆盖同名文件。建议用 *.transcript.json")
     args = parser.parse_args()
+    if args.token_budget < 0:
+        parser.error("--token-budget 不能为负数")
+    if not args.workdir.is_dir():
+        parser.error("--workdir 必须是已有的目录")
+    load_dotenv(ENV_FILE)
 
     text, stop, turns, tokens = agent_loop(
         args.task, args.workdir.resolve(), args.max_turns, args.token_budget, args.yes, args.transcript
